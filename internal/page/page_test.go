@@ -474,11 +474,13 @@ func TestEveryScreen(t *testing.T) {
 	if strings.Contains(admin["/servers/alpha/settings"], "data-searched") {
 		t.Error("the settings of alpha state the rules for passwords on the command line")
 	}
-	// The Steam server id is said to be new at every start only for a
-	// server without a Steam login token.
-	if !strings.Contains(admin["/servers/alpha"], "(new at every start)") || strings.Contains(admin["/servers/beta"], "(new at every start)") ||
-		!strings.Contains(admin["/servers/beta"], "Steam server id") {
-		t.Error("the note on the Steam server id does not follow the Steam login token")
+	// The Steam server id is said to be new at every start even on a
+	// server with a Steam login token set: whether the server logged on
+	// with it is only in the server's own log.
+	for _, n := range []string{"alpha", "beta"} {
+		if !strings.Contains(admin["/servers/"+n], "(new at every start)") {
+			t.Errorf("the overview of %s does not say its Steam server id is new at every start", n)
+		}
 	}
 
 	// What each role is offered.

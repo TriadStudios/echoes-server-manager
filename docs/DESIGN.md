@@ -1607,7 +1607,8 @@ The code is `internal/jobs`; `internal/api/jobs.go` is the API's side of it.
   the resident memory of the process otherwise; not measured on Windows
   yet), the player count and last save from its status file, and the
   Steam server id the running server logged (`steam_server_id`, new at
-  every start). A value
+  every start unless the server logged on with a Steam login token;
+  whether it did is only in the server's own log). A value
   that cannot be known is null, and `unknown` says why. `scheduled` names
   the next timed restart and scheduled backup.
 - `GET /api/v1/box` also reports the box's memory, CPUs, load average and

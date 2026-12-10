@@ -156,7 +156,8 @@ type rt struct {
 	// role checks that it did not change while it read.
 	hiddenGen uint64
 	// serverID is the Steam server id the running server logged, "" while
-	// none is known. It changes at every start and is never stored.
+	// none is known. It is new at every start unless the server logged on
+	// with a Steam login token, and is never stored.
 	serverID string
 	// auto is the scheduler's state of an automatic update.
 	auto autoState

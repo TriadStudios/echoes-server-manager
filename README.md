@@ -1049,8 +1049,9 @@ line from a file (`-CmdLineFile=`), are refused. The full table is in
 
 An instance has a server password (to join) and an admin password, and may
 have the game's announcements and problem report tokens and a Steam login
-token (a game server login token made on Steam, one per server, with which
-the server keeps the same Steam id from start to start). They are set only
+token (a game server login token made on Steam, one per server, meant to
+let the server keep the same Steam id from start to start; UNCONFIRMED
+until a real server runs with one). They are set only
 through the API, `PUT /api/v1/instances/<name>/secrets` (which the page's
 password and token fields and `esm secret <name> <which>` use), kept in a
 private file, and never shown. Rules (`--set`) and extra arguments (`--arg`)
