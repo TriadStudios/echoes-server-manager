@@ -155,7 +155,8 @@ var (
 	// switchKey finds a password switch: a "-" at the start of the text or
 	// after a character that cannot be part of a word, then a key that
 	// contains "password" or "token" (any case), then "=". The token
-	// switches are the server's announcements and problem report tokens.
+	// switches are the server's announcements, problem report and Steam
+	// login tokens.
 	switchKey = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.-])(-[A-Za-z0-9_.-]*(?:password|token)[A-Za-z0-9_.-]*=)`)
 	// pairKey finds other key=value pairs whose key contains "password" (a
 	// URL query, a config line). Their value ends at white space, a quote,

@@ -16,11 +16,14 @@ import (
 const (
 	testAnnounceToken = "ann0unce-Tkn-7f3a9"
 	testReportToken   = "rep0rt-Tkn-c41d2"
+	// testSteamToken has the shape of a Steam game server login token: 32
+	// hex digits. It is made up.
+	testSteamToken = "5e7a0b1cd2f34e5a6b7c8d9e0fa1b2c3"
 )
 
-// The announcements and problem report tokens are kept with the
-// passwords: set with the secrets, never shown, never a rule. They reach
-// the server the way the passwords do: in the secrets file, or with
+// The announcements, problem report and Steam login tokens are kept with
+// the passwords: set with the secrets, never shown, never a rule. They
+// reach the server the way the passwords do: in the secrets file, or with
 // command-line delivery on the command line, where they are masked in what
 // ESM shows like the passwords.
 func TestTokensAreKeptWithThePasswords(t *testing.T) {
@@ -30,19 +33,21 @@ func TestTokensAreKeptWithThePasswords(t *testing.T) {
 	sup := &recordSup{}
 	m := r.newManager(sup)
 	defer m.Close()
-	secret := pieces(testAnnounceToken, testReportToken)
+	secret := pieces(testAnnounceToken, testReportToken, testSteamToken)
 
-	flags, _, err := m.SetSecrets("alpha", SecretsRequest{AnnouncementsToken: ptr(testAnnounceToken), ProblemReportToken: ptr(testReportToken)})
-	if err != nil || !flags.AnnouncementsTokenSet || !flags.ProblemReportTokenSet || flags.ServerPasswordSet {
+	flags, _, err := m.SetSecrets("alpha", SecretsRequest{AnnouncementsToken: ptr(testAnnounceToken), ProblemReportToken: ptr(testReportToken),
+		SteamLoginToken: ptr(testSteamToken)})
+	if err != nil || !flags.AnnouncementsTokenSet || !flags.ProblemReportTokenSet || !flags.SteamLoginTokenSet || flags.ServerPasswordSet {
 		t.Fatalf("set the tokens: %+v %v", flags, err)
 	}
 	v, _ := m.Get("alpha")
 	raw, _ := json.Marshal(v)
 	noPieces(t, "instance view", string(raw), secret)
-	if !v.Secrets.AnnouncementsTokenSet || !strings.Contains(string(raw), `"problem_report_token_set":true`) {
+	if !v.Secrets.AnnouncementsTokenSet || !strings.Contains(string(raw), `"problem_report_token_set":true`) ||
+		!strings.Contains(string(raw), `"steam_login_token_set":true`) {
 		t.Fatalf("the view does not say the tokens are set: %s", raw)
 	}
-	for _, key := range []string{"AnnouncementsToken", "ProblemReportToken"} {
+	for _, key := range []string{"AnnouncementsToken", "ProblemReportToken", "SteamLoginToken"} {
 		_, _, err := m.Patch("alpha", PatchRequest{Settings: Settings{Rules: &map[string]string{key: "something-else"}}})
 		if fault.CodeOf(err) != "looks_like_secret" {
 			t.Errorf("rule %s: %v, want looks_like_secret", key, err)
@@ -58,7 +63,8 @@ func TestTokensAreKeptWithThePasswords(t *testing.T) {
 			t.Errorf("a token switch is on the command line: %q", a)
 		}
 	}
-	if want := (gameserver.Secrets{AnnouncementsToken: testAnnounceToken, ProblemReportToken: testReportToken}).File(); string(file) != string(want) {
+	if want := (gameserver.Secrets{AnnouncementsToken: testAnnounceToken, ProblemReportToken: testReportToken,
+		SteamLoginToken: testSteamToken}).File(); string(file) != string(want) {
 		t.Fatalf("the secrets file: %q, want %q", file, want)
 	}
 
@@ -73,12 +79,14 @@ func TestTokensAreKeptWithThePasswords(t *testing.T) {
 	}
 	noPieces(t, "start error", err.Error(), secret)
 	spec, _, _ = sup.last(t)
-	for _, want := range []string{"-AnnouncementsToken=" + testAnnounceToken, "-ProblemReportToken=" + testReportToken} {
+	for _, want := range []string{"-AnnouncementsToken=" + testAnnounceToken, "-ProblemReportToken=" + testReportToken,
+		"-SteamLoginToken=" + testSteamToken} {
 		if !slices.Contains(spec.Args, want) {
 			t.Errorf("%q is not on the command line", want)
 		}
 	}
-	if !slices.Contains(spec.SecretValues, testAnnounceToken) || !slices.Contains(spec.SecretValues, testReportToken) {
+	if !slices.Contains(spec.SecretValues, testAnnounceToken) || !slices.Contains(spec.SecretValues, testReportToken) ||
+		!slices.Contains(spec.SecretValues, testSteamToken) {
 		t.Error("the supervisor is not told to mask the tokens")
 	}
 	st, _ := m.Status("alpha")
@@ -93,12 +101,15 @@ func TestTokensAreKeptWithThePasswords(t *testing.T) {
 	noPieces(t, "instance.json", string(inst), secret)
 
 	// Cleared, a token is passed no more.
-	if flags, _, err := m.SetSecrets("alpha", SecretsRequest{AnnouncementsToken: ptr("")}); err != nil || flags.AnnouncementsTokenSet || !flags.ProblemReportTokenSet {
+	if flags, _, err := m.SetSecrets("alpha", SecretsRequest{AnnouncementsToken: ptr(""), SteamLoginToken: ptr("")}); err != nil ||
+		flags.AnnouncementsTokenSet || flags.SteamLoginTokenSet || !flags.ProblemReportTokenSet {
 		t.Fatalf("clear a token: %+v %v", flags, err)
 	}
 	m.Start(context.Background(), "alpha", false)
 	spec, _, _ = sup.last(t)
-	if slices.ContainsFunc(spec.Args, func(a string) bool { return strings.HasPrefix(a, "-AnnouncementsToken=") }) {
+	if slices.ContainsFunc(spec.Args, func(a string) bool {
+		return strings.HasPrefix(a, "-AnnouncementsToken=") || strings.HasPrefix(a, "-SteamLoginToken=")
+	}) {
 		t.Errorf("a cleared token is on the command line: %q", spec.Args)
 	}
 }
@@ -111,7 +122,7 @@ func TestTokenRules(t *testing.T) {
 	r.install(testkit.BuildOptions{Version: "1.0"})
 	r.create("alpha", map[string]string{"Banner": "welcome-Xy7"})
 	for _, bad := range []string{"short-1", "with space-123", "comma,token-1", "paren)token-1", `quote"token-1`, "tab\ttoken-12", "nön-ascii-token", strings.Repeat("x", 257)} {
-		for _, req := range []SecretsRequest{{AnnouncementsToken: ptr(bad)}, {ProblemReportToken: ptr(bad)}} {
+		for _, req := range []SecretsRequest{{AnnouncementsToken: ptr(bad)}, {ProblemReportToken: ptr(bad)}, {SteamLoginToken: ptr(bad)}} {
 			_, _, err := r.m.SetSecrets("alpha", req)
 			if !fault.Is(err, fault.Invalid) {
 				t.Errorf("token %q: %v, want refused", bad, err)
@@ -124,6 +135,10 @@ func TestTokenRules(t *testing.T) {
 	if fault.CodeOf(err) != "password_in_settings" || !strings.Contains(err.Error(), "announcements token") || strings.Contains(strings.ToLower(err.Error()), "welcome-xy7") {
 		t.Errorf("a token in a rule: %v", err)
 	}
+	_, _, err = r.m.SetSecrets("alpha", SecretsRequest{SteamLoginToken: ptr("WELCOME-xy7")})
+	if fault.CodeOf(err) != "password_in_settings" || !strings.Contains(err.Error(), "Steam login token") || strings.Contains(strings.ToLower(err.Error()), "welcome-xy7") {
+		t.Errorf("a Steam login token in a rule: %v", err)
+	}
 	if _, _, err := r.m.SetSecrets("alpha", SecretsRequest{ProblemReportToken: ptr(testReportToken)}); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +146,7 @@ func TestTokenRules(t *testing.T) {
 	if fault.CodeOf(err) != "password_in_settings" || !strings.Contains(err.Error(), "problem report token") {
 		t.Errorf("a setting that holds a token: %v", err)
 	}
-	if fl := r.m.secretFlags("alpha"); fl.AnnouncementsTokenSet || !fl.ProblemReportTokenSet {
+	if fl := r.m.secretFlags("alpha"); fl.AnnouncementsTokenSet || fl.SteamLoginTokenSet || !fl.ProblemReportTokenSet {
 		t.Fatalf("flags: %+v", fl)
 	}
 }

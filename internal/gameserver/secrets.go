@@ -55,30 +55,36 @@ const (
 	AdminPasswordSwitch  = "-AdminPassword"
 )
 
-// The switches that carry the announcements and problem report tokens
-// with DeliveryCommandLine: the server's own (see GameSettings).
+// The switches that carry the announcements and problem report tokens and
+// the Steam login token with DeliveryCommandLine: the server's own (see
+// GameSettings). The Steam login token is the server's game server login
+// token for Steam: with it the server logs on to Steam as the same server
+// at every start, instead of anonymously under a new id each time.
+// UNCONFIRMED: SteamLoginTokenSwitch on a real host.
 const (
 	AnnouncementsTokenSwitch = "-AnnouncementsToken"
 	ProblemReportTokenSwitch = "-ProblemReportToken"
+	SteamLoginTokenSwitch    = "-SteamLoginToken"
 )
 
 // Secrets are the passwords and tokens a server is started with, and the
 // content of the secrets file: one JSON object with the members
-// "server_password", "admin_password", "announcements_token" and
-// "problem_report_token", each a string and each left out when it is not
-// set. The file is UTF-8 and ends with a line end. UNCONFIRMED, see
-// SecretDelivery.
+// "server_password", "admin_password", "announcements_token",
+// "problem_report_token" and "steam_login_token", each a string and each
+// left out when it is not set. The file is UTF-8 and ends with a line end.
+// UNCONFIRMED, see SecretDelivery.
 type Secrets struct {
 	ServerPassword     string `json:"server_password,omitempty"`
 	AdminPassword      string `json:"admin_password,omitempty"`
 	AnnouncementsToken string `json:"announcements_token,omitempty"`
 	ProblemReportToken string `json:"problem_report_token,omitempty"`
+	SteamLoginToken    string `json:"steam_login_token,omitempty"`
 }
 
 // Values returns the passwords and tokens that are set.
 func (s Secrets) Values() []string {
 	var out []string
-	for _, v := range []string{s.ServerPassword, s.AdminPassword, s.AnnouncementsToken, s.ProblemReportToken} {
+	for _, v := range []string{s.ServerPassword, s.AdminPassword, s.AnnouncementsToken, s.ProblemReportToken, s.SteamLoginToken} {
 		if v != "" {
 			out = append(out, v)
 		}
@@ -92,7 +98,7 @@ func (s Secrets) File() []byte {
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(s); err != nil {
-		// Two strings always encode.
+		// Strings always encode.
 		panic(fmt.Sprintf("gameserver: encode secrets file: %v", err))
 	}
 	return b.Bytes()

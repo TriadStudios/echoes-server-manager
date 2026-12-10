@@ -852,7 +852,7 @@ func (s *Server) clusters(w http.ResponseWriter, r *http.Request, c *call) error
 }
 
 // GameSettingList answers GET /game-settings: the catalog of the game's
-// settings that an instance sets in its rules (and the two tokens, which
+// settings that an instance sets in its rules (and the three tokens, which
 // it sets with its secrets).
 type GameSettingList struct {
 	Groups   []gameserver.SettingGroup `json:"groups"`

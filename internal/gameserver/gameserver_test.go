@@ -480,11 +480,12 @@ func gameFind(cmdline, key string) (string, bool) {
 func TestSecretSwitchesAreTheServers(t *testing.T) {
 	l := goldenLaunch()
 	l.Delivery = DeliveryCommandLine
-	l.Secrets = Secrets{ServerPassword: "join-secret", AdminPassword: "admin-secret", AnnouncementsToken: "ann-token-1", ProblemReportToken: "rep-token-1"}
+	l.Secrets = Secrets{ServerPassword: "join-secret", AdminPassword: "admin-secret", AnnouncementsToken: "ann-token-1", ProblemReportToken: "rep-token-1",
+		SteamLoginToken: "steam-token-1"}
 	l.ExtraArgs = nil
 	cmdline := " " + strings.Join(l.Args(), " ")
 	for key, want := range map[string]string{"Password": "join-secret", "AdminPassword": "admin-secret",
-		"AnnouncementsToken": "ann-token-1", "ProblemReportToken": "rep-token-1"} {
+		"AnnouncementsToken": "ann-token-1", "ProblemReportToken": "rep-token-1", "SteamLoginToken": "steam-token-1"} {
 		if got, ok := gameFind(cmdline, key); !ok || got != want {
 			t.Errorf("the server reads %s= as %q (found %v), want %q", key, got, ok, want)
 		}
@@ -495,5 +496,33 @@ func TestSecretSwitchesAreTheServers(t *testing.T) {
 	}
 	if !IsReservedSwitch("Password") || !IsReservedSwitch("-password") {
 		t.Error("the join password switch is not reserved")
+	}
+	if !IsReservedSwitch("SteamLoginToken") || !IsReservedSwitch("-steamlogintoken") {
+		t.Error("the Steam login token switch is not reserved")
+	}
+}
+
+// The secrets file holds the Steam login token under steam_login_token,
+// beside the other secrets, and reads back; it is one of the values the
+// output filter masks.
+func TestSecretsFileHoldsTheSteamLoginToken(t *testing.T) {
+	s := Secrets{ServerPassword: "join-secret", SteamLoginToken: "0123456789abcdef0123456789abcdef"}
+	if got, want := string(s.File()), `{"server_password":"join-secret","steam_login_token":"0123456789abcdef0123456789abcdef"}`+"\n"; got != want {
+		t.Fatalf("the secrets file: %q, want %q", got, want)
+	}
+	back, err := ParseSecretsFile(s.File())
+	if err != nil || back != s {
+		t.Fatalf("read back: %+v %v", back, err)
+	}
+	if !slices.Contains(s.Values(), s.SteamLoginToken) {
+		t.Errorf("the Steam login token is not among the values: %q", s.Values())
+	}
+	if got := NewScrubber(s.Values()).Scrub("token " + s.SteamLoginToken + " seen"); strings.Contains(got, s.SteamLoginToken) {
+		t.Errorf("the Steam login token is not masked: %q", got)
+	}
+	l := goldenLaunch()
+	l.Secrets = s
+	if slices.ContainsFunc(l.Args(), func(a string) bool { return strings.Contains(a, s.SteamLoginToken) }) {
+		t.Errorf("with file delivery the Steam login token is on the command line: %q", l.Args())
 	}
 }

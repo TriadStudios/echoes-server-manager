@@ -168,6 +168,9 @@ func TestEnDashIsNamedWhereItIs(t *testing.T) {
 		{"secret on the line", func(_ *Instance, l *gameserver.Launch) {
 			l.Delivery, l.Secrets = gameserver.DeliveryCommandLine, gameserver.Secrets{ProblemReportToken: "t" + dash + "k"}
 		}, []string{"problem_report_token"}},
+		{"Steam login token on the line", func(_ *Instance, l *gameserver.Launch) {
+			l.Delivery, l.Secrets = gameserver.DeliveryCommandLine, gameserver.Secrets{SteamLoginToken: "t" + dash + "k"}
+		}, []string{"steam_login_token"}},
 		{"secret in the file", func(_ *Instance, l *gameserver.Launch) {
 			l.Secrets = gameserver.Secrets{ServerPassword: "p" + dash + "w"}
 		}, nil},

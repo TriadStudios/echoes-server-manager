@@ -88,7 +88,8 @@ Instances:
          [--bind IP] [--max-players N] [--set Key=Value ...] [--arg -X=Y ...]
          [--secret-delivery file|command_line]
   start|stop|restart <name>
-  secret <name> server-password|admin-password|announcements-token|problem-report-token [--clear]
+  secret <name> server-password|admin-password|announcements-token|problem-report-token|
+         steam-login-token [--clear]
                                 set a password or token, read from standard input
   game-settings [--group access|world|chat|reports]
                                 the game settings ESM knows by name, for --set

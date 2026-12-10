@@ -365,6 +365,7 @@ func readSecrets(sw switches) (gameserver.Secrets, error) {
 			AdminPassword:      v(gameserver.AdminPasswordSwitch),
 			AnnouncementsToken: v(gameserver.AnnouncementsTokenSwitch),
 			ProblemReportToken: v(gameserver.ProblemReportTokenSwitch),
+			SteamLoginToken:    v(gameserver.SteamLoginTokenSwitch),
 		}, nil
 	}
 	for _, s := range cmdline.Switches(sw.line) {
@@ -455,7 +456,8 @@ func run(args []string) int {
 	}
 	s.status = gameserver.Status{State: gameserver.StateStarting, PID: os.Getpid(), Version: findVersion(),
 		ServerPasswordSet: o.secrets.ServerPassword != "", AdminPasswordSet: o.secrets.AdminPassword != "",
-		AnnouncementsTokenSet: o.secrets.AnnouncementsToken != "", ProblemReportTokenSet: o.secrets.ProblemReportToken != ""}
+		AnnouncementsTokenSet: o.secrets.AnnouncementsToken != "", ProblemReportTokenSet: o.secrets.ProblemReportToken != "",
+		SteamLoginTokenSet: o.secrets.SteamLoginToken != ""}
 	// Loopback only, unlike a real server, which listens on every address.
 	// No socket on the game port, like a real server.
 	s.queryLn, err = net.ListenPacket("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(o.queryPort)))

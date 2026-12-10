@@ -822,17 +822,18 @@ func ParseMemory(s string) (int64, error) {
 type Secrets struct {
 	ServerPassword string `json:"server_password,omitempty"`
 	AdminPassword  string `json:"admin_password,omitempty"`
-	// AnnouncementsToken and ProblemReportToken are the game settings of
-	// those names (see gameserver.GameSettings): secrets, so they are kept
-	// here and never in the rules.
+	// AnnouncementsToken, ProblemReportToken and SteamLoginToken are the
+	// game settings of those names (see gameserver.GameSettings): secrets,
+	// so they are kept here and never in the rules.
 	AnnouncementsToken string `json:"announcements_token,omitempty"`
 	ProblemReportToken string `json:"problem_report_token,omitempty"`
+	SteamLoginToken    string `json:"steam_login_token,omitempty"`
 }
 
 // forServer returns the passwords and tokens as the server is given them.
 func (s Secrets) forServer() gameserver.Secrets {
 	return gameserver.Secrets{ServerPassword: s.ServerPassword, AdminPassword: s.AdminPassword,
-		AnnouncementsToken: s.AnnouncementsToken, ProblemReportToken: s.ProblemReportToken}
+		AnnouncementsToken: s.AnnouncementsToken, ProblemReportToken: s.ProblemReportToken, SteamLoginToken: s.SteamLoginToken}
 }
 
 // change sets the secrets given in req.
@@ -841,7 +842,8 @@ func (s *Secrets) change(req SecretsRequest) {
 		to   *string
 		from *string
 	}{{&s.ServerPassword, req.ServerPassword}, {&s.AdminPassword, req.AdminPassword},
-		{&s.AnnouncementsToken, req.AnnouncementsToken}, {&s.ProblemReportToken, req.ProblemReportToken}} {
+		{&s.AnnouncementsToken, req.AnnouncementsToken}, {&s.ProblemReportToken, req.ProblemReportToken},
+		{&s.SteamLoginToken, req.SteamLoginToken}} {
 		if c.from != nil {
 			*c.to = *c.from
 		}
@@ -851,13 +853,15 @@ func (s *Secrets) change(req SecretsRequest) {
 // flags says which secrets are set.
 func (s Secrets) flags() SecretFlags {
 	return SecretFlags{ServerPasswordSet: s.ServerPassword != "", AdminPasswordSet: s.AdminPassword != "",
-		AnnouncementsTokenSet: s.AnnouncementsToken != "", ProblemReportTokenSet: s.ProblemReportToken != ""}
+		AnnouncementsTokenSet: s.AnnouncementsToken != "", ProblemReportTokenSet: s.ProblemReportToken != "",
+		SteamLoginTokenSet: s.SteamLoginToken != ""}
 }
 
 // fields lists the secrets by their field in the API, with their values.
 func (s Secrets) fields() []struct{ field, v string } {
 	return []struct{ field, v string }{{"server_password", s.ServerPassword}, {"admin_password", s.AdminPassword},
-		{"announcements_token", s.AnnouncementsToken}, {"problem_report_token", s.ProblemReportToken}}
+		{"announcements_token", s.AnnouncementsToken}, {"problem_report_token", s.ProblemReportToken},
+		{"steam_login_token", s.SteamLoginToken}}
 }
 
 // commandLineProblem reports the first secret of s that is set and that
@@ -882,7 +886,8 @@ func (s Secrets) commandLineProblem() (field, why string, bad bool) {
 func (s Secrets) named() []struct{ what, v string } {
 	var out []struct{ what, v string }
 	for _, x := range []struct{ what, v string }{{"server password", s.ServerPassword}, {"admin password", s.AdminPassword},
-		{"announcements token", s.AnnouncementsToken}, {"problem report token", s.ProblemReportToken}} {
+		{"announcements token", s.AnnouncementsToken}, {"problem report token", s.ProblemReportToken},
+		{"Steam login token", s.SteamLoginToken}} {
 		if x.v != "" {
 			out = append(out, x)
 		}
@@ -896,6 +901,7 @@ type SecretsRequest struct {
 	AdminPassword      *string `json:"admin_password,omitempty"`
 	AnnouncementsToken *string `json:"announcements_token,omitempty"`
 	ProblemReportToken *string `json:"problem_report_token,omitempty"`
+	SteamLoginToken    *string `json:"steam_login_token,omitempty"`
 }
 
 // given returns the secrets req sets ("" for the others).
@@ -920,7 +926,8 @@ func (req SecretsRequest) check() error {
 	for _, tok := range []struct {
 		field string
 		v     *string
-	}{{"announcements_token", req.AnnouncementsToken}, {"problem_report_token", req.ProblemReportToken}} {
+	}{{"announcements_token", req.AnnouncementsToken}, {"problem_report_token", req.ProblemReportToken},
+		{"steam_login_token", req.SteamLoginToken}} {
 		if tok.v != nil {
 			if err := checkToken(tok.field, *tok.v); err != nil {
 				return err
@@ -936,11 +943,12 @@ type SecretFlags struct {
 	AdminPasswordSet      bool `json:"admin_password_set"`
 	AnnouncementsTokenSet bool `json:"announcements_token_set"`
 	ProblemReportTokenSet bool `json:"problem_report_token_set"`
+	SteamLoginTokenSet    bool `json:"steam_login_token_set"`
 }
 
 // any says whether a password or token is set.
 func (f SecretFlags) any() bool {
-	return f.ServerPasswordSet || f.AdminPasswordSet || f.AnnouncementsTokenSet || f.ProblemReportTokenSet
+	return f.ServerPasswordSet || f.AdminPasswordSet || f.AnnouncementsTokenSet || f.ProblemReportTokenSet || f.SteamLoginTokenSet
 }
 
 // checkSecret checks a new password ("" clears it). Its errors never

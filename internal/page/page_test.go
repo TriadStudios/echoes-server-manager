@@ -436,16 +436,17 @@ func TestEveryScreen(t *testing.T) {
 		"schedule": map[string]any{"restart_at": []string{"04:00"}}}, nil)
 	s.must(http.StatusCreated, "POST", "/api/v1/instances", s.admin, map[string]any{"name": "beta", "bind_ip": "127.0.0.1",
 		"build": "1.0", "rules": fast, "secret_delivery": "command_line"}, nil)
-	const alphaPass, betaPass, betaAdmin = "alpha-join-secret", "beta-join-secret", "beta-admin-secret"
+	const alphaPass, betaPass, betaAdmin, betaSteam = "alpha-join-secret", "beta-join-secret", "beta-admin-secret", "fedcba9876543210fedcba9876543210"
 	s.must(http.StatusOK, "PUT", "/api/v1/instances/alpha/secrets", s.admin, map[string]string{"server_password": alphaPass}, nil)
-	s.must(http.StatusOK, "PUT", "/api/v1/instances/beta/secrets", s.admin, map[string]string{"server_password": betaPass, "admin_password": betaAdmin}, nil)
+	s.must(http.StatusOK, "PUT", "/api/v1/instances/beta/secrets", s.admin, map[string]string{"server_password": betaPass, "admin_password": betaAdmin,
+		"steam_login_token": betaSteam}, nil)
 	for _, n := range []string{"alpha", "beta"} {
 		s.must(http.StatusOK, "POST", "/api/v1/instances/"+n+"/start?wait=true", s.admin, struct{}{}, nil)
 	}
 	var backup instances.Backup
 	s.must(http.StatusCreated, "POST", "/api/v1/instances/alpha/backup", s.admin, struct{}{}, &backup)
 	read, oper := s.token("read"), s.token("operator")
-	secrets := []string{s.session, alphaPass, betaPass, betaAdmin, s.admin, read, oper}
+	secrets := []string{s.session, alphaPass, betaPass, betaAdmin, betaSteam, s.admin, read, oper}
 
 	// Every screen, as the admin's browser session and with each token.
 	pages := map[string]map[string]string{}
@@ -472,6 +473,12 @@ func TestEveryScreen(t *testing.T) {
 	}
 	if strings.Contains(admin["/servers/alpha/settings"], "data-searched") {
 		t.Error("the settings of alpha state the rules for passwords on the command line")
+	}
+	// The Steam server id is said to be new at every start only for a
+	// server without a Steam login token.
+	if !strings.Contains(admin["/servers/alpha"], "(new at every start)") || strings.Contains(admin["/servers/beta"], "(new at every start)") ||
+		!strings.Contains(admin["/servers/beta"], "Steam server id") {
+		t.Error("the note on the Steam server id does not follow the Steam login token")
 	}
 
 	// What each role is offered.

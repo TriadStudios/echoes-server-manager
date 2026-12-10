@@ -44,13 +44,14 @@ func valueSlots(v string) map[string]Settings {
 	}
 }
 
-// secretSlots are the four secrets, each as the request that sets it to v.
+// secretSlots are the five secrets, each as the request that sets it to v.
 func secretSlots(v string) map[string]SecretsRequest {
 	return map[string]SecretsRequest{
 		"server_password":      {ServerPassword: ptr(v)},
 		"admin_password":       {AdminPassword: ptr(v)},
 		"announcements_token":  {AnnouncementsToken: ptr(v)},
 		"problem_report_token": {ProblemReportToken: ptr(v)},
+		"steam_login_token":    {SteamLoginToken: ptr(v)},
 	}
 }
 

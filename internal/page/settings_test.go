@@ -47,15 +47,15 @@ func TestSettingsScreenShowsTheCatalog(t *testing.T) {
 	s.must(http.StatusCreated, "POST", "/api/v1/builds", s.admin, api.InstallRequest{Source: dir}, nil)
 	s.must(http.StatusCreated, "POST", "/api/v1/instances", s.admin, map[string]any{"name": "alpha", "bind_ip": "127.0.0.1", "build": "1.0",
 		"rules": map[string]string{"HarvestRate": "2.5", "PvP": "yes", "ChatFilter": "Drop", "MOTD": "Hello, traveller", "Banner": "a free rule"}}, nil)
-	const token = "page-T0ken-1234"
-	s.must(http.StatusOK, "PUT", "/api/v1/instances/alpha/secrets", s.admin, map[string]string{"announcements_token": token}, nil)
+	const token, steamToken = "page-T0ken-1234", "0123456789abcdef0123456789abcdef"
+	s.must(http.StatusOK, "PUT", "/api/v1/instances/alpha/secrets", s.admin, map[string]string{"announcements_token": token, "steam_login_token": steamToken}, nil)
 	var cat api.GameSettingList
 	s.must(http.StatusOK, "GET", "/api/v1/game-settings", s.admin, nil, &cat)
 	if len(cat.Settings) == 0 {
 		t.Fatal("no catalog")
 	}
 
-	body := s.checkPage("/servers/alpha/settings", "session", s.csrf, token)
+	body := s.checkPage("/servers/alpha/settings", "session", s.csrf, token, steamToken)
 	for _, g := range cat.Groups {
 		fs := fieldset(body, "group-"+g.ID)
 		if fs == "" || !strings.Contains(fs, html.EscapeString(g.Title)) || !strings.Contains(fs, html.EscapeString(g.Note)) {
@@ -103,6 +103,8 @@ func TestSettingsScreenShowsTheCatalog(t *testing.T) {
 		`Announcements token (set)`:                             "a token that is set",
 		`name="clear_announcements_token"`:                      "clearing a token",
 		`Problem report token (none)`:                           "a token that is not set",
+		`Steam login token (set)`:                               "the Steam login token that is set",
+		`name="clear_steam_login_token"`:                        "clearing the Steam login token",
 		`name="rule:Banner"`:                                    "a rule outside the catalog",
 		`data-game`:                                             "the catalog fields are marked",
 		`as <span class="mono">-ServerName</span> and as <span class="mono">-SteamServerName</span>`: "the two switches the server name goes to",
