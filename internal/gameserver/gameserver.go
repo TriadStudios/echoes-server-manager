@@ -138,10 +138,10 @@ type Launch struct {
 // -ServerName, -SteamServerName (the same name), -WorldName, -MaxPlayers,
 // -ListInBrowser, -UserDir, -abslog, the rules sorted by key, the
 // passwords and tokens (the secrets file switch; or, with
-// DeliveryCommandLine, -Password, -AdminPassword, -AnnouncementsToken and
-// -ProblemReportToken when set), then the extra args. -MULTIHOME is never
-// part of it: a bind address configured for an instance is not given to
-// the server.
+// DeliveryCommandLine, -Password, -AdminPassword, -AnnouncementsToken,
+// -ProblemReportToken and -SteamLoginToken when set), then the extra args.
+// -MULTIHOME is never part of it: a bind address configured for an
+// instance is not given to the server.
 //
 // A switch with an empty value is never passed, as "-Key=" or as the bare
 // switch: the server reads an empty value that is not quoted as the
@@ -179,6 +179,7 @@ func (l Launch) Args() []string {
 			{AdminPasswordSwitch, l.Secrets.AdminPassword},
 			{AnnouncementsTokenSwitch, l.Secrets.AnnouncementsToken},
 			{ProblemReportTokenSwitch, l.Secrets.ProblemReportToken},
+			{SteamLoginTokenSwitch, l.Secrets.SteamLoginToken},
 		} {
 			if s[1] != "" {
 				argv = append(argv, s[0]+"="+s[1])
@@ -232,7 +233,7 @@ var reserved = []string{
 	switchName(ServerNameSwitch), switchName(SteamServerNameSwitch), switchName(WorldNameSwitch), switchName(MaxPlayersSwitch),
 	switchName(ListInBrowserSwitch), switchName(UserDirSwitch), switchName(LogFileSwitch),
 	switchName(ServerPasswordSwitch), switchName(AdminPasswordSwitch), switchName(SecretsFileSwitch),
-	switchName(AnnouncementsTokenSwitch), switchName(ProblemReportTokenSwitch),
+	switchName(AnnouncementsTokenSwitch), switchName(ProblemReportTokenSwitch), switchName(SteamLoginTokenSwitch),
 }
 
 // switchName is a switch name as it is compared: lower case, no dashes in
@@ -677,12 +678,14 @@ var (
 	// or [EXIT], that its last write went through. CONFIRMED for the
 	// words; UNCONFIRMED whether "Wrote save" starts its message.
 	worldSavedLine = regexp.MustCompile(logPrefix + `(?:Wrote save |\[(?:SHUTDOWN|EXIT)\] Synchronous write after the flush succeeded)`)
-	// serverIDLine: the server logged on to Steam anonymously and names
-	// the Steam id it got. CONFIRMED: the id is new at every start, and
-	// the line comes from the online subsystem, under the LogOnline
-	// category with the subsystem's tag ("STEAM: ") before the words. Both
-	// are pinned here (the tag may also read "OSS: "), so a chat line,
-	// which has the player's name after its own category, never matches.
+	// serverIDLine: the server logged on to Steam and names the Steam id
+	// it got. CONFIRMED for a server that logs on anonymously: the id is
+	// new at every start, and the line comes from the online subsystem,
+	// under the LogOnline category with the subsystem's tag ("STEAM: ")
+	// before the words. Both are pinned here (the tag may also read
+	// "OSS: "), so a chat line, which has the player's name after its own
+	// category, never matches. UNCONFIRMED: the line of a server that logs
+	// on with a Steam login token (SteamLoginTokenSwitch).
 	serverIDLine = regexp.MustCompile(logStamp + ServerIDCategory + `: ` + logVerbosity +
 		`(?:STEAM|OSS): Steam game server logged on with UID: ([0-9]{1,20})(?:[^0-9A-Za-z_]|$)`)
 	// resumedLine: the server found a save of its world and carries on
@@ -797,6 +800,7 @@ type Status struct {
 	AdminPasswordSet      bool `json:"admin_password_set"`
 	AnnouncementsTokenSet bool `json:"announcements_token_set,omitempty"`
 	ProblemReportTokenSet bool `json:"problem_report_token_set,omitempty"`
+	SteamLoginTokenSet    bool `json:"steam_login_token_set,omitempty"`
 }
 
 // ReadStatus reads the status file of a data folder.

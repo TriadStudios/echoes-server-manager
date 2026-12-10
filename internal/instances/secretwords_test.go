@@ -36,7 +36,8 @@ func TestSecretRefusalsSayNothingOfTheSecret(t *testing.T) {
 		secrets = append(secrets, "Zq7Jx"+b+"Kv9Wy", b+"Zq7JxKv9Wy", "Zq7JxKv9Wy"+b)
 	}
 	secrets = append(secrets, " Zq7JxKv9Wy", "Zq7JxKv9Wy ", "Zq7", strings.Repeat("Zq7JxKv9Wy", 30))
-	clearAll := SecretsRequest{ServerPassword: ptr(""), AdminPassword: ptr(""), AnnouncementsToken: ptr(""), ProblemReportToken: ptr("")}
+	clearAll := SecretsRequest{ServerPassword: ptr(""), AdminPassword: ptr(""), AnnouncementsToken: ptr(""), ProblemReportToken: ptr(""),
+		SteamLoginToken: ptr("")}
 	check := func(what, field, secret string, err error) {
 		t.Helper()
 		if err == nil {

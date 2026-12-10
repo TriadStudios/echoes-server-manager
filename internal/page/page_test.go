@@ -436,16 +436,17 @@ func TestEveryScreen(t *testing.T) {
 		"schedule": map[string]any{"restart_at": []string{"04:00"}}}, nil)
 	s.must(http.StatusCreated, "POST", "/api/v1/instances", s.admin, map[string]any{"name": "beta", "bind_ip": "127.0.0.1",
 		"build": "1.0", "rules": fast, "secret_delivery": "command_line"}, nil)
-	const alphaPass, betaPass, betaAdmin = "alpha-join-secret", "beta-join-secret", "beta-admin-secret"
+	const alphaPass, betaPass, betaAdmin, betaSteam = "alpha-join-secret", "beta-join-secret", "beta-admin-secret", "fedcba9876543210fedcba9876543210"
 	s.must(http.StatusOK, "PUT", "/api/v1/instances/alpha/secrets", s.admin, map[string]string{"server_password": alphaPass}, nil)
-	s.must(http.StatusOK, "PUT", "/api/v1/instances/beta/secrets", s.admin, map[string]string{"server_password": betaPass, "admin_password": betaAdmin}, nil)
+	s.must(http.StatusOK, "PUT", "/api/v1/instances/beta/secrets", s.admin, map[string]string{"server_password": betaPass, "admin_password": betaAdmin,
+		"steam_login_token": betaSteam}, nil)
 	for _, n := range []string{"alpha", "beta"} {
 		s.must(http.StatusOK, "POST", "/api/v1/instances/"+n+"/start?wait=true", s.admin, struct{}{}, nil)
 	}
 	var backup instances.Backup
 	s.must(http.StatusCreated, "POST", "/api/v1/instances/alpha/backup", s.admin, struct{}{}, &backup)
 	read, oper := s.token("read"), s.token("operator")
-	secrets := []string{s.session, alphaPass, betaPass, betaAdmin, s.admin, read, oper}
+	secrets := []string{s.session, alphaPass, betaPass, betaAdmin, betaSteam, s.admin, read, oper}
 
 	// Every screen, as the admin's browser session and with each token.
 	pages := map[string]map[string]string{}
@@ -472,6 +473,14 @@ func TestEveryScreen(t *testing.T) {
 	}
 	if strings.Contains(admin["/servers/alpha/settings"], "data-searched") {
 		t.Error("the settings of alpha state the rules for passwords on the command line")
+	}
+	// The Steam server id is said to be new at every start even on a
+	// server with a Steam login token set: whether the server logged on
+	// with it is only in the server's own log.
+	for _, n := range []string{"alpha", "beta"} {
+		if !strings.Contains(admin["/servers/"+n], "(new at every start)") {
+			t.Errorf("the overview of %s does not say its Steam server id is new at every start", n)
+		}
 	}
 
 	// What each role is offered.

@@ -592,9 +592,10 @@ saved rules. `LastWipe` is not a world rule: it is the date the server list
 shows, and left empty the world keeps its own date, so it sits with the
 identity settings.
 
-The two tokens (`AnnouncementsToken`, `ProblemReportToken`) are secrets:
-they are never rules (their names look like secrets and are refused there)
-and are kept with the passwords (see [Passwords](#passwords)).
+The three tokens (`SteamLoginToken`, `AnnouncementsToken`,
+`ProblemReportToken`) are secrets: they are never rules (their names look
+like secrets and are refused there) and are kept with the passwords (see
+[Passwords](#passwords)).
 
 | Key | Type | Default | Allowed | Notes |
 |-----|------|---------|---------|-------|
@@ -607,6 +608,7 @@ and are kept with the passwords (see [Passwords](#passwords)).
 | `AdminLoginLockoutSeconds` | int | `60` | 0 to 3600 seconds (0: no lockout) | |
 | `BossSummonCooldownSeconds` | int | `0` | at least 0 seconds | |
 | `LastWipe` | date | not set (the world's own) | YYYY-MM-DD, from 2000, not in the future | left empty keeps the date saved with the world |
+| `SteamLoginToken` | secret | not set (the server logs on to Steam anonymously) | with the secrets (`steam_login_token`) | one per server; keeps its Steam id from start to start |
 | **World rules** | | | | |
 | `HarvestRate` | float | `1` | 0.1 to 1000 | |
 | `XPRate` | float | `1` | 0.1 to 1000 | |
@@ -647,10 +649,11 @@ those per instance.
 ## Passwords
 
 An instance has two passwords: the server password (needed to join) and
-the admin password. It may also have the game's two tokens, the
-announcements token and the problem report token (the game settings
-`AnnouncementsToken` and `ProblemReportToken`), which are secrets too and
-travel exactly like the passwords. All four are set with
+the admin password. It may also have the game's three tokens, the Steam
+login token, the announcements token and the problem report token (the
+game settings `SteamLoginToken`, `AnnouncementsToken` and
+`ProblemReportToken`), which are secrets too and travel exactly like the
+passwords. All five are set with
 `PUT /api/v1/instances/{name}/secrets` (the page's write-only fields and
 `esm secret` use it) and nowhere else, stored in `secrets.json` (0600) and
 never returned: the API only says whether each is set. A change reaches the
@@ -663,6 +666,15 @@ follows the other rules for values too (see below). Like a password
 it may not occur in a setting (422 `password_in_settings`), it is masked
 wherever the output filter masks passwords, and a switch whose name holds
 `token` has its value masked like a password switch.
+
+The Steam login token is a game server login token made on Steam, one per
+server (32 hex digits today, which the rules above take). With it the
+server logs on to Steam as the same server at every start, and so keeps
+its Steam id; without it the server logs on anonymously and gets a new id
+at each start. ESM only hands it to the server, under the key
+`steam_login_token` in the secrets file or as `-SteamLoginToken=` in the
+compatibility mode; what the server does with it is UNCONFIRMED (see
+[The real server](#the-real-server)).
 
 A password has at least 8 characters (422 `password_too_short`; a choice
 made for now, it can only be raised later). A password may not occur, in
@@ -682,7 +694,7 @@ that names the file, `-SecretsFile=<absolute path>`. The file is one JSON
 object on one line, UTF-8:
 
 ```json
-{"server_password":"...","admin_password":"...","announcements_token":"...","problem_report_token":"..."}
+{"server_password":"...","admin_password":"...","announcements_token":"...","problem_report_token":"...","steam_login_token":"..."}
 ```
 
 A secret that is not set is left out; with none set the file is `{}`.
@@ -704,7 +716,8 @@ the adapter. A server build that does not read the file does not get the
 passwords and runs *without* them. ESM cannot prevent that, but it shows
 it: the server's status file says which passwords and tokens the server
 took (`server_password_set`, `admin_password_set`,
-`announcements_token_set`, `problem_report_token_set`, never the values),
+`announcements_token_set`, `problem_report_token_set`,
+`steam_login_token_set`, never the values),
 and an instance whose running server does not confirm the passwords and
 tokens that are set carries the warning `secrets_unconfirmed`. Until the game reads the file,
 an instance that needs a password on a real server has to use the
@@ -714,7 +727,8 @@ compatibility mode below.
 
 `secret_delivery: "command_line"` passes the passwords as the server's
 own `-Password=` (join) and `-AdminPassword=` switches instead, and the
-tokens as `-AnnouncementsToken=` and `-ProblemReportToken=`. The server
+tokens as `-AnnouncementsToken=`, `-ProblemReportToken=` and
+`-SteamLoginToken=`. The server
 looks each up as `Name=` without regard to case, and only where the
 character before the name is not a letter or digit, so `-ServerPassword=`
 (which ESM sent before) never reached it as the join password. It is off
@@ -882,8 +896,9 @@ the server cannot be joined yet. Backups wait for a world-saved line: the
 server wrote its save (`Wrote save ...`, at start, at every autosave and at
 a stop) or confirmed its last write at a stop (`... Synchronous write after
 the flush succeeded.`). The logon line names the server's Steam id, which
-is new at every start; ESM shows it in the instance's `live` view while the
-server runs and never stores it.
+is new at every start of a server without a Steam login token; ESM shows
+it in the instance's `live` view while the server runs and never stores
+it.
 
 Each of these lines counts only when its words start the message, right
 after the engine's prefix, which the line must have in full: the time and
@@ -1592,7 +1607,8 @@ The code is `internal/jobs`; `internal/api/jobs.go` is the API's side of it.
   the resident memory of the process otherwise; not measured on Windows
   yet), the player count and last save from its status file, and the
   Steam server id the running server logged (`steam_server_id`, new at
-  every start). A value
+  every start unless the server logged on with a Steam login token;
+  whether it did is only in the server's own log). A value
   that cannot be known is null, and `unknown` says why. `scheduled` names
   the next timed restart and scheduled backup.
 - `GET /api/v1/box` also reports the box's memory, CPUs, load average and
@@ -2064,7 +2080,7 @@ the box.
   `True`) is kept as it is, and a stored value the catalog does not accept
   is shown as text with the reason, so saving never rewrites it. (A game
   setting stored empty shows as not set, and a save leaves it out: it is
-  left out at a start anyway.) The two tokens are write-only fields like
+  left out at a start anyway.) The three tokens are write-only fields like
   the passwords. Rules outside the catalog are listed apart ("Other
   settings"), as name and value. A save sends the whole rules map, as the
   API wants; which rules it holds is decided in one function of the script
@@ -2180,7 +2196,8 @@ create <name> [--build V] [--channel C] [--map M] [--world W] [--display-name N]
        [--cluster C] [--game-port P] [--query-port P] [--bind IP] [--max-players N]
        [--set Key=Value ...] [--arg -X=Y ...] [--secret-delivery file|command_line]
 start | stop | restart <name>
-secret <name> server-password|admin-password|announcements-token|problem-report-token [--clear]
+secret <name> server-password|admin-password|announcements-token|problem-report-token|
+       steam-login-token [--clear]
        (the value on standard input)
 game-settings [--group access|world|chat|reports]
 logs <name> [-n N] [-f] [--console]
@@ -2277,8 +2294,8 @@ are marked CONFIRMED or UNCONFIRMED. A first real server ran on a Linux host
 - The Steam client libraries (`steamclient.so`, 64-bit, and
   `libsteamwebrtc.so`) are not part of a server build; the server finds
   them through `LD_LIBRARY_PATH` (`steam_runtime_dir`).
-- The server logs on to Steam anonymously and logs a server id that is
-  new at every start.
+- Without a Steam login token the server logs on to Steam anonymously and
+  logs a server id that is new at every start.
 - A non-Shipping server writes `steam_appid.txt` next to its binary at
   start, so a shared read-only build needs the file put there first.
 - `-UserDir` is honoured: saves go below `<UserDir>/Saved/SaveGames/`, with
@@ -2314,8 +2331,12 @@ are marked CONFIRMED or UNCONFIRMED. A first real server ran on a Linux host
   `-ServerName=`) and that the name shows in the public server list are
   not seen.
 - The password and token switches on a real host (`-Password=`,
-  `-AdminPassword=`, `-AnnouncementsToken=`, `-ProblemReportToken=`; the
-  test server ran with neither password).
+  `-AdminPassword=`, `-AnnouncementsToken=`, `-ProblemReportToken=`,
+  `-SteamLoginToken=`; the test server ran with neither password).
+- The Steam login token: that a server given one (`steam_login_token` in
+  the secrets file, or `-SteamLoginToken=`) logs on to Steam with it
+  instead of anonymously, and keeps the same server id from start to
+  start. No real server has run with one yet.
 - The secrets file: the real server does not read one yet, so the switch
   that names it and the format of the file are ESM's proposal for the game
   side. Until the game has it, an instance whose server needs a password
@@ -2524,11 +2545,13 @@ fake, and nowhere else.
   self-update, remove the `keep_steam_builds` line, and an
   `update_check_every` line if you added one (it is not written by
   default; releases before it was added refuse it). In the same way, an
-  instance with an announcements or problem report token set has a
-  `secrets.json` that older releases cannot read: clear its tokens first
+  instance with an announcements, problem report or Steam login token set
+  has a `secrets.json` that older releases cannot read (the Steam login
+  token: every release before it was added): clear its tokens first
   (`esm secret <name> announcements-token --clear`, and the same for
-  `problem-report-token`). Nothing of the revisions needs an edit: an
-  older release reads every `instance.json` this one writes.
+  `problem-report-token` and `steam-login-token`). Nothing of the
+  revisions needs an edit: an older release reads every `instance.json`
+  this one writes.
 - **An older release does not count its changes.** A release from before
   revisions ignores an instance's `revision` file and does not add to it, and
   so does an edit of `instance.json` by hand. After going back to one and

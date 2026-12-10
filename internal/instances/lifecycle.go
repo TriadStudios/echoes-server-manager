@@ -291,7 +291,8 @@ func enDashIn(cfg Instance, l gameserver.Launch) []string {
 	}
 	if l.Delivery == gameserver.DeliveryCommandLine {
 		s := Secrets{ServerPassword: l.Secrets.ServerPassword, AdminPassword: l.Secrets.AdminPassword,
-			AnnouncementsToken: l.Secrets.AnnouncementsToken, ProblemReportToken: l.Secrets.ProblemReportToken}
+			AnnouncementsToken: l.Secrets.AnnouncementsToken, ProblemReportToken: l.Secrets.ProblemReportToken,
+			SteamLoginToken: l.Secrets.SteamLoginToken}
 		for _, f := range s.fields() {
 			if has(f.v) {
 				out = append(out, f.field)

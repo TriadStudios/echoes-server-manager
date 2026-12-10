@@ -103,12 +103,26 @@ func TestCLISecret(t *testing.T) {
 	if code, _, errOut := h.runCLIIn("short\n", "secret", "alpha", "problem-report-token"); code != 1 || strings.Contains(errOut, "short") {
 		t.Fatalf("a short token: %d %q", code, errOut)
 	}
-	if code, _, errOut := h.runCLIIn("x\n", "secret", "alpha", "rcon-password"); code != 1 || !strings.Contains(errOut, "announcements-token") {
+	if code, _, errOut := h.runCLIIn("x\n", "secret", "alpha", "rcon-password"); code != 1 || !strings.Contains(errOut, "announcements-token") ||
+		!strings.Contains(errOut, "steam-login-token") {
 		t.Fatalf("an unknown secret: %d %q", code, errOut)
 	}
 	code, out, _ = h.runCLIIn("", "secret", "alpha", "announcements-token", "--clear")
 	if code != 0 || !strings.Contains(oneLine(t, "secret --clear", out), "removed the announcements token of alpha") {
 		t.Fatalf("secret --clear: %d %q", code, out)
+	}
+	const steam = "0123456789abcdef0123456789abcdef"
+	code, out, errOut = h.runCLIIn(steam+"\n", "secret", "alpha", "steam-login-token")
+	if code != 0 || strings.Contains(out, steam) || !strings.Contains(oneLine(t, "secret", out), "set the Steam login token of alpha") {
+		t.Fatalf("secret steam-login-token: %d %q %q", code, out, errOut)
+	}
+	code, out, _ = h.runCLI("status", "alpha", "--json")
+	if code != 0 || json.Unmarshal([]byte(oneLine(t, "status", out)), &v) != nil || !v.Secrets.SteamLoginTokenSet || strings.Contains(out, steam) {
+		t.Fatalf("status after secret steam-login-token: %q", out)
+	}
+	code, out, _ = h.runCLIIn("", "secret", "alpha", "steam-login-token", "--clear")
+	if code != 0 || !strings.Contains(oneLine(t, "secret --clear", out), "removed the Steam login token of alpha") {
+		t.Fatalf("secret steam-login-token --clear: %d %q", code, out)
 	}
 	code, out, errOut = h.runCLIIn("a join password 1\n", "secret", "alpha", "server-password")
 	if code != 0 || !strings.Contains(oneLine(t, "secret", out), "set the server password of alpha") {

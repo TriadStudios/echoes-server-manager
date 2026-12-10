@@ -19,35 +19,40 @@ import (
 const (
 	announceToken = "e2e-ann0unce-7Qx"
 	reportToken   = "e2e-rep0rt-9Zw"
+	// steamToken has the shape of a Steam game server login token (32 hex
+	// digits); it is made up.
+	steamToken = "c0ffee5eed0123456789abcdef4e2e17"
 )
 
-// The announcements and problem report tokens reach a server the way its
-// passwords do. With file delivery they are in the secrets file and on no
-// command line, and nothing ESM shows or writes holds them. With
-// command-line delivery the server's command line holds them, and what ESM
-// shows of it has them masked.
+// The announcements, problem report and Steam login tokens reach a server
+// the way its passwords do. With file delivery they are in the secrets
+// file and on no command line, and nothing ESM shows or writes holds them.
+// With command-line delivery the server's command line holds them, and what
+// ESM shows of it has them masked.
 func TestTokensReachTheServerLikeThePasswords(t *testing.T) {
 	t.Parallel()
 	h := newESM(t)
 	h.install(testkit.BuildOptions{Version: "1.0"})
-	pieces := passwordPieces(announceToken, reportToken)
+	pieces := passwordPieces(announceToken, reportToken, steamToken)
 	setTokens := func(name string) api.SecretsResult {
 		var sr api.SecretsResult
 		h.must(http.StatusOK, "PUT", "/api/v1/instances/"+name+"/secrets",
-			map[string]string{"announcements_token": announceToken, "problem_report_token": reportToken}, &sr)
+			map[string]string{"announcements_token": announceToken, "problem_report_token": reportToken, "steam_login_token": steamToken}, &sr)
 		return sr
 	}
 
 	// File delivery.
 	h.create("alpha", "", nil)
-	if sr := setTokens("alpha"); !sr.Secrets.AnnouncementsTokenSet || !sr.Secrets.ProblemReportTokenSet || sr.Secrets.ServerPasswordSet {
+	if sr := setTokens("alpha"); !sr.Secrets.AnnouncementsTokenSet || !sr.Secrets.ProblemReportTokenSet || !sr.Secrets.SteamLoginTokenSet ||
+		sr.Secrets.ServerPasswordSet {
 		t.Fatalf("set the tokens: %+v", sr)
 	}
 	ev := h.recordEvents()
 	var st instances.Status
 	h.must(http.StatusOK, "POST", "/api/v1/instances/alpha/start?wait=true", struct{}{}, &st)
 	ev.waitCommandLines(t, 1)
-	if got, err := h.runSecrets("alpha"); err != nil || got.AnnouncementsToken != announceToken || got.ProblemReportToken != reportToken {
+	if got, err := h.runSecrets("alpha"); err != nil || got.AnnouncementsToken != announceToken || got.ProblemReportToken != reportToken ||
+		got.SteamLoginToken != steamToken {
 		t.Fatalf("the secrets file while the server runs: %v", err)
 	}
 	if line := procCommandLine(st.PID); runtime.GOOS == "linux" {
@@ -65,7 +70,7 @@ func TestTokensReachTheServerLikeThePasswords(t *testing.T) {
 	setTokens("beta")
 	h.must(http.StatusOK, "POST", "/api/v1/instances/beta/start?wait=true", struct{}{}, &st)
 	raw := h.rawOutput("beta")
-	if !strings.Contains(raw, "-AnnouncementsToken="+announceToken+" -ProblemReportToken="+reportToken) {
+	if !strings.Contains(raw, "-AnnouncementsToken="+announceToken+" -ProblemReportToken="+reportToken+" -SteamLoginToken="+steamToken) {
 		t.Fatalf("the server's command line does not hold the tokens:\n%s", raw)
 	}
 	var logs api.Logs
@@ -73,7 +78,7 @@ func TestTokensReachTheServerLikeThePasswords(t *testing.T) {
 		t.Fatalf("console log for the admin: %d", code)
 	}
 	text := strings.Join(logs.Lines, "\n")
-	if !strings.Contains(text, "-AnnouncementsToken="+gameserver.Mask+" -ProblemReportToken="+gameserver.Mask) {
+	if !strings.Contains(text, "-AnnouncementsToken="+gameserver.Mask+" -ProblemReportToken="+gameserver.Mask+" -SteamLoginToken="+gameserver.Mask) {
 		t.Fatalf("the console log for the admin has no command line with masked tokens:\n%s", text)
 	}
 	noPieces(t, "console log for the admin", []byte(text), pieces)
@@ -93,21 +98,27 @@ func TestTokensReachTheServerLikeThePasswords(t *testing.T) {
 }
 
 // Tokens count like passwords: a build that cannot read the secrets file
-// runs without them, and while it runs the instance says so.
+// runs without them, and while it runs the instance says so. The Steam
+// login token alone is enough for that.
 func TestUnconfirmedTokensAreFlagged(t *testing.T) {
 	t.Parallel()
 	h := newESM(t)
 	h.install(testkit.BuildOptions{Version: "0.9", Fake: map[string]any{"FakeIgnoreSecretsFile": true}})
 	h.install(testkit.BuildOptions{Version: "1.0"})
-	for name, build := range map[string]string{"old": "0.9", "new": "1.0"} {
-		h.create(name, build, nil)
-		h.must(http.StatusOK, "PUT", "/api/v1/instances/"+name+"/secrets", map[string]string{"problem_report_token": reportToken}, nil)
+	for name, c := range map[string]struct{ build, field, token string }{
+		"old": {"0.9", "problem_report_token", reportToken}, "new": {"1.0", "problem_report_token", reportToken},
+		"old-steam": {"0.9", "steam_login_token", steamToken}, "new-steam": {"1.0", "steam_login_token", steamToken},
+	} {
+		h.create(name, c.build, nil)
+		h.must(http.StatusOK, "PUT", "/api/v1/instances/"+name+"/secrets", map[string]string{c.field: c.token}, nil)
 		h.must(http.StatusOK, "POST", "/api/v1/instances/"+name+"/start?wait=true", struct{}{}, nil)
 	}
-	var old, now instances.View
-	h.must(http.StatusOK, "GET", "/api/v1/instances/old", nil, &old)
-	h.must(http.StatusOK, "GET", "/api/v1/instances/new", nil, &now)
-	if !slices.Equal(old.Warnings, []string{instances.WarnSecretsUnconfirmed}) || len(now.Warnings) != 0 {
-		t.Fatalf("warnings: old %q, new %q", old.Warnings, now.Warnings)
+	for _, pair := range [][2]string{{"old", "new"}, {"old-steam", "new-steam"}} {
+		var old, now instances.View
+		h.must(http.StatusOK, "GET", "/api/v1/instances/"+pair[0], nil, &old)
+		h.must(http.StatusOK, "GET", "/api/v1/instances/"+pair[1], nil, &now)
+		if !slices.Equal(old.Warnings, []string{instances.WarnSecretsUnconfirmed}) || len(now.Warnings) != 0 {
+			t.Fatalf("warnings: %s %q, %s %q", pair[0], old.Warnings, pair[1], now.Warnings)
+		}
 	}
 }

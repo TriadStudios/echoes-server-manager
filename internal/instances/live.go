@@ -28,8 +28,9 @@ type Live struct {
 	// LastSave is the last world save the status file names.
 	LastSave *time.Time `json:"last_save"`
 	// SteamServerID is the Steam server id the running server logged when
-	// it logged on. It is new at every start of the server, so it is shown
-	// for the running server only and never stored.
+	// it logged on. It is new at every start of a server without a Steam
+	// login token, so it is shown for the running server only and never
+	// stored.
 	SteamServerID *string `json:"steam_server_id"`
 	// Unknown lists the values above that are null, and why. Never nil.
 	Unknown []sysinfo.Unknown `json:"unknown"`

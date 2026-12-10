@@ -69,7 +69,8 @@ func meant(r *rig, in Instance, sec Secrets) []switchWant {
 		return append(out, switchWant{"SecretsFile", file})
 	}
 	for _, s := range []switchWant{{"Password", sec.ServerPassword}, {"AdminPassword", sec.AdminPassword},
-		{"AnnouncementsToken", sec.AnnouncementsToken}, {"ProblemReportToken", sec.ProblemReportToken}} {
+		{"AnnouncementsToken", sec.AnnouncementsToken}, {"ProblemReportToken", sec.ProblemReportToken},
+		{"SteamLoginToken", sec.SteamLoginToken}} {
 		if s.value != "" {
 			out = append(out, s)
 		}
@@ -231,7 +232,7 @@ func TestAcceptedSettingsReachTheServerAsShown(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, _, err := m.SetSecrets(name, SecretsRequest{ServerPassword: ptr(""), AdminPassword: ptr(""),
-			AnnouncementsToken: ptr(""), ProblemReportToken: ptr("")}); err != nil {
+			AnnouncementsToken: ptr(""), ProblemReportToken: ptr(""), SteamLoginToken: ptr("")}); err != nil {
 			t.Fatal(err)
 		}
 		sec = Secrets{}
@@ -289,15 +290,17 @@ func TestAcceptedSettingsReachTheServerAsShown(t *testing.T) {
 		case 5, 6:
 			value = gen(3, 9)
 			var req SecretsRequest
-			switch rng.IntN(4) {
+			switch rng.IntN(5) {
 			case 0:
 				req.ServerPassword, next.ServerPassword = &value, value
 			case 1:
 				req.AdminPassword, next.AdminPassword = &value, value
 			case 2:
 				req.AnnouncementsToken, next.AnnouncementsToken = &value, value
-			default:
+			case 3:
 				req.ProblemReportToken, next.ProblemReportToken = &value, value
+			default:
+				req.SteamLoginToken, next.SteamLoginToken = &value, value
 			}
 			slot, what = "secret ("+v.SecretDelivery+")", fmt.Sprintf("secret %q with secret_delivery %s", value, v.SecretDelivery)
 			_, _, err = m.SetSecrets(name, req)
@@ -311,7 +314,7 @@ func TestAcceptedSettingsReachTheServerAsShown(t *testing.T) {
 			// line, and then neither can the instance.
 			if to == gameserver.DeliveryCommandLine && rng.IntN(2) == 0 {
 				if _, _, err := m.SetSecrets(name, SecretsRequest{ServerPassword: ptr(""), AdminPassword: ptr(""),
-					AnnouncementsToken: ptr(""), ProblemReportToken: ptr("")}); err != nil {
+					AnnouncementsToken: ptr(""), ProblemReportToken: ptr(""), SteamLoginToken: ptr("")}); err != nil {
 					t.Fatal(err)
 				}
 				sec, next = Secrets{}, Secrets{}
@@ -443,6 +446,7 @@ func TestAttackStringsAreRefused(t *testing.T) {
 			"admin_password":       {AdminPassword: ptr(a)},
 			"announcements_token":  {AnnouncementsToken: ptr(a)},
 			"problem_report_token": {ProblemReportToken: ptr(a)},
+			"steam_login_token":    {SteamLoginToken: ptr(a)},
 		} {
 			_, _, err := m.SetSecrets("line", req)
 			refused(fmt.Sprintf("%s %q on the command line", field, a), err)
@@ -463,7 +467,7 @@ func TestAttackStringsAreRefused(t *testing.T) {
 				}
 			}
 			if _, _, err := m.SetSecrets("file", SecretsRequest{ServerPassword: ptr(""), AdminPassword: ptr(""),
-				AnnouncementsToken: ptr(""), ProblemReportToken: ptr("")}); err != nil {
+				AnnouncementsToken: ptr(""), ProblemReportToken: ptr(""), SteamLoginToken: ptr("")}); err != nil {
 				t.Fatal(err)
 			}
 		}

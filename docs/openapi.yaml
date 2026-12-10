@@ -777,10 +777,11 @@ paths:
       description: |
         A field left out stays as it is; an empty string clears it. Secrets
         are never returned. This is the only way to set a server password
-        or one of the two tokens (the game settings AnnouncementsToken and
-        ProblemReportToken, which are never rules). A change reaches the
-        server with its next start, the way the passwords do: in the
-        secrets file, or with `secret_delivery: command_line` as
+        or one of the three tokens (the game settings SteamLoginToken,
+        AnnouncementsToken and ProblemReportToken, which are never rules).
+        A change reaches the server with its next start, the way the
+        passwords do: in the secrets file, or with
+        `secret_delivery: command_line` as -SteamLoginToken=,
         -AnnouncementsToken= and -ProblemReportToken= on the command line,
         masked in what ESM shows like the passwords. A password has at
         least 8 characters (422 password_too_short); a token 8 to 256 of
@@ -2051,6 +2052,7 @@ components:
         admin_password_set: { type: boolean }
         announcements_token_set: { type: boolean }
         problem_report_token_set: { type: boolean }
+        steam_login_token_set: { type: boolean }
     SecretDelivery:
       type: string
       enum: [file, command_line]
@@ -2060,7 +2062,8 @@ components:
         private file before each start and names it on the command line;
         no password is on the command line. `command_line`: as the server's
         own switches on the command line (`-Password=`, `-AdminPassword=`,
-        `-AnnouncementsToken=`, `-ProblemReportToken=`), for server builds
+        `-AnnouncementsToken=`, `-ProblemReportToken=`,
+        `-SteamLoginToken=`), for server builds
         that cannot read the file. That
         is unsafe on a shared box, and the read role then gets none of the
         instance's server output and no state reasons.
@@ -2355,7 +2358,8 @@ components:
             rules.<key>, extra_args.<position from 1>, and with
             secret_delivery command_line the secrets by their field
             (server_password, admin_password, announcements_token,
-            problem_report_token). Absent when there are none.
+            problem_report_token, steam_login_token). Absent when there
+            are none.
           items: { type: string }
           examples: [["rules.Banner", "extra_args.2", "admin_password"]]
         update_available: { type: boolean, description: A newer build of the instance's Steam source is installed (see update). }
@@ -2384,7 +2388,7 @@ components:
         last_save: { type: [string, "null"], format: date-time, description: Last world save named in the status file. }
         steam_server_id:
           type: [string, "null"]
-          description: The Steam server id the running server logged when it logged on. It changes at every start of the server, so it is shown for the running server only and never stored.
+          description: The Steam server id the running server logged when it logged on. It is new at every start unless the server logged on with a Steam login token, and whether it did is only in the server's own log (a token set in ESM does not say the server used it), so it is shown for the running server only and never stored.
           examples: ["90000000000000001"]
         unknown:
           type: array
@@ -2447,7 +2451,7 @@ components:
         help: { type: string }
         caution: { type: boolean, description: The setting weakens the server's protection; help says how. }
         secret: { type: boolean, description: Not a rule. Set with the instance's secrets under secret_field; never shown. }
-        secret_field: { type: string, enum: [announcements_token, problem_report_token] }
+        secret_field: { type: string, enum: [steam_login_token, announcements_token, problem_report_token] }
     InstanceList:
       type: object
       properties:
@@ -2481,6 +2485,10 @@ components:
           type: string
           maxLength: 256
           description: The game setting ProblemReportToken; the same rules as announcements_token.
+        steam_login_token:
+          type: string
+          maxLength: 256
+          description: The game setting SteamLoginToken, the server's game server login token for Steam (one per server); the same rules as announcements_token. In the secrets file under steam_login_token, with secret_delivery command_line as -SteamLoginToken=.
     SecretsResult:
       type: object
       properties:

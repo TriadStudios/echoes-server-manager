@@ -104,7 +104,7 @@ func boolSetting(group, key, label, def, help string) GameSetting {
 
 var settingGroups = []SettingGroup{
 	{ID: GroupAccess, Title: "Identity and access",
-		Note: "Read at every start of the server."},
+		Note: "Read at every start of the server. The Steam login token is kept with the passwords: it is never shown, and reaches the server the way the passwords do."},
 	{ID: GroupWorld, Title: "World rules",
 		Note: "The game applies these at every start of the server. A rule left empty uses the game's default and replaces the value saved with the world."},
 	{ID: GroupChat, Title: "Chat",
@@ -130,6 +130,8 @@ var gameSettings = []GameSetting{
 		Help: "Wait between two runs of a tribute dungeon, counted from the end of the last run. 0: no wait."},
 	{Key: "LastWipe", Group: GroupAccess, Label: "Last wipe", Type: TypeDate,
 		Help: "The date the server list shows as the last wipe (UTC, not in the future). Read at every start. Not set: the date the world keeps."},
+	{Key: "SteamLoginToken", Group: GroupAccess, Label: "Steam login token", Type: TypeString, Secret: true, SecretField: "steam_login_token",
+		Help: "Steam game server login token the server logs on to Steam with, so that it keeps the same Steam id from start to start. One token per server. Not set: the server logs on anonymously and gets a new id at each start."},
 
 	rate("HarvestRate", "Harvest rate", "Multiplies what gathering yields."),
 	rate("XPRate", "XP rate", "Multiplies the experience from gathering, taming and creature kills."),

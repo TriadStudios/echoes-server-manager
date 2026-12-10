@@ -14,7 +14,7 @@ import (
 // its command line that ESM does not set itself.
 var wantSettings = []string{
 	"MOTD", "LAN", "AllowNonSteamClients", "AdminPlayerIds", "AdminLoginMaxAttempts", "AdminLoginLockoutSeconds",
-	"BossSummonCooldownSeconds", "LastWipe",
+	"BossSummonCooldownSeconds", "LastWipe", "SteamLoginToken",
 	"HarvestRate", "XPRate", "TamingRate", "TamingBiteRate", "HatchRate", "MatureRate", "MatingRate", "CareRate",
 	"ImprintRate", "DayLengthMinutes", "StructureDecay", "StructureDecayMultiplier", "PvP", "PvPStructureDamage",
 	"OfflineRaidProtection", "ORPActivationMinutes", "ORPStructureDamageTaken", "ORPTameDamageTaken",

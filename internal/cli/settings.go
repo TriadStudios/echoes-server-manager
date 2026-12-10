@@ -139,6 +139,7 @@ var secrets = []struct{ arg, field, words string }{
 	{"admin-password", "admin_password", "admin password"},
 	{"announcements-token", "announcements_token", "announcements token"},
 	{"problem-report-token", "problem_report_token", "problem report token"},
+	{"steam-login-token", "steam_login_token", "Steam login token"},
 }
 
 // secret is "esm secret <name> <which> [--clear]": set a password or token

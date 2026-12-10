@@ -128,6 +128,22 @@ func (r *fakeRun) logText() string {
 	return string(b)
 }
 
+// waitLog waits until the fake's log holds want. A line the running fake
+// writes after an event the test waited for is not there at once: the fake
+// writes its status file first and its ready line after it, so one read
+// of the log right after waitReady can come too early.
+func (r *fakeRun) waitLog(t *testing.T, want string) {
+	t.Helper()
+	testkit.Eventually(t, 5*time.Second, func() bool { return strings.Contains(r.logText(), want) },
+		"no %q in the log:\n%s", want, logAtFailure{r})
+}
+
+// logAtFailure prints the fake's log as it is when a failure is reported,
+// not as it was when the wait began.
+type logAtFailure struct{ r *fakeRun }
+
+func (l logAtFailure) String() string { return l.r.logText() }
+
 func (r *fakeRun) wait(t *testing.T, timeout time.Duration) int {
 	t.Helper()
 	select {
@@ -315,9 +331,7 @@ func TestFakeSteamServerName(t *testing.T) {
 	if err != nil || info.Name != l.ServerName {
 		t.Fatalf("A2S_INFO: %+v %v, want the name %q", info, err, l.ServerName)
 	}
-	if !strings.Contains(r.logText(), gameserver.ReadyLine(l.ServerName, "TestMap", l.MaxPlayers)) {
-		t.Fatalf("no ready line for the session %q:\n%s", l.ServerName, r.logText())
-	}
+	r.waitLog(t, gameserver.ReadyLine(l.ServerName, "TestMap", l.MaxPlayers))
 }
 
 // checkPasswords asks the fake behind the query port which passwords it
@@ -468,9 +482,7 @@ func TestFakeHangIgnoresStop(t *testing.T) {
 		t.Fatal("fake stopped while hanging")
 	case <-time.After(700 * time.Millisecond):
 	}
-	if !strings.Contains(r.logText(), "Ignoring stop request") {
-		t.Fatalf("no ignore line:\n%s", r.logText())
-	}
+	r.waitLog(t, "Ignoring stop request")
 }
 
 func TestFakeJSONBreaksBuild(t *testing.T) {
@@ -671,6 +683,9 @@ func TestFakeReadyWithoutLine(t *testing.T) {
 	if err := gameserver.Probe(ctx, "127.0.0.1", st.Ports.Query); err != nil {
 		t.Fatalf("query probe: %v", err)
 	}
+	// Count only once the fake has written what it writes in place of the
+	// ready line, or a count that comes too early finds none either way.
+	r.waitLog(t, "Ready (no ready line on purpose)")
 	if n := countLines(r.logText(), gameserver.IsReadyLine); n != 0 {
 		t.Fatalf("%d ready lines", n)
 	}

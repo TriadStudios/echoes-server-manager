@@ -685,7 +685,8 @@ What a box needs before ESM can run an Echoes of Durinn dedicated server
   An instance whose server needs a join or admin password, or a token, must
   be set to `secret_delivery: command_line` until the game reads the
   secrets file, and that mode is unsafe on a shared box (see
-  [Server passwords](#server-passwords)).
+  [Server passwords](#server-passwords)). A Steam login token travels the
+  same way; no real server has used one yet.
 - **Lingering.** With systemd user units, turn on lingering once (above),
   or every server stops when the ESM account logs out.
 - **Memory.** One server used about 0.6 GB idle and up to about 2.2 GB with
@@ -1019,7 +1020,7 @@ does not know yet. The rest is in the
 
 | Group | Settings |
 |-------|----------|
-| Identity and access | `MOTD`, `LAN`, `AllowNonSteamClients` (caution), `AdminPlayerIds`, `AdminLoginMaxAttempts`, `AdminLoginLockoutSeconds`, `BossSummonCooldownSeconds`, `LastWipe` |
+| Identity and access | `MOTD`, `LAN`, `AllowNonSteamClients` (caution), `AdminPlayerIds`, `AdminLoginMaxAttempts`, `AdminLoginLockoutSeconds`, `BossSummonCooldownSeconds`, `LastWipe`, and the token `SteamLoginToken` |
 | World rules | `HarvestRate`, `XPRate`, `TamingRate`, `TamingBiteRate`, `HatchRate`, `MatureRate`, `MatingRate`, `CareRate`, `ImprintRate` (0.1 to 1000), `DayLengthMinutes` (5 to 240), `StructureDecay`, `StructureDecayMultiplier` (0.1 to 10), `PvP`, `PvPStructureDamage`, `OfflineRaidProtection`, `ORPActivationMinutes` (0 to 1440), `ORPStructureDamageTaken`, `ORPTameDamageTaken` (0 to 1), `ORPTurretDamageMultiplier` (0 to 10), `Difficulty` (0, 1, 2), `DeathDropMode` (`Everything`, `InventoryOnly`, `Nothing`) |
 | Chat | `ChatLog`, `ChatFilter` (`Off`, `Mask`, `Drop`), `ChatBlockedWords` |
 | Announcements and reports | `AnnouncementsUrl`, `AnnouncementsPollSeconds` (at least 10), `ProblemReportUrl`, and the two tokens `AnnouncementsToken` and `ProblemReportToken` |
@@ -1030,8 +1031,8 @@ world. A rule left empty uses the game's default and replaces the value
 saved with the world. `LastWipe` is not a world rule: left empty it keeps
 the date saved with the world.
 
-The two tokens are secrets: set them like the passwords (below), never as
-rules. A list (`AdminPlayerIds`, `ChatBlockedWords`) is items separated by
+The three tokens are secrets: set them like the passwords (below), never
+as rules. A list (`AdminPlayerIds`, `ChatBlockedWords`) is items separated by
 commas, each without white space, `=`, `)` or a double quote; ESM passes
 it with `, ` between the items (also a list stored before), so the server
 reads it whole. The two addresses are base addresses, without a query
@@ -1047,7 +1048,10 @@ line from a file (`-CmdLineFile=`), are refused. The full table is in
 ## Server passwords
 
 An instance has a server password (to join) and an admin password, and may
-have the game's announcements and problem report tokens. They are set only
+have the game's announcements and problem report tokens and a Steam login
+token (a game server login token made on Steam, one per server, meant to
+let the server keep the same Steam id from start to start; UNCONFIRMED
+until a real server runs with one). They are set only
 through the API, `PUT /api/v1/instances/<name>/secrets` (which the page's
 password and token fields and `esm secret <name> <which>` use), kept in a
 private file, and never shown. Rules (`--set`) and extra arguments (`--arg`)

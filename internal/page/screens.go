@@ -294,7 +294,8 @@ func newSettingField(s gameserver.GameSetting, rules map[string]string, secrets 
 	}
 	if s.Secret {
 		f.Input = "secret"
-		f.Set = map[string]bool{"announcements_token": secrets.AnnouncementsTokenSet, "problem_report_token": secrets.ProblemReportTokenSet}[s.SecretField]
+		f.Set = map[string]bool{"announcements_token": secrets.AnnouncementsTokenSet, "problem_report_token": secrets.ProblemReportTokenSet,
+			"steam_login_token": secrets.SteamLoginTokenSet}[s.SecretField]
 		return f
 	}
 	if f.Value != "" {

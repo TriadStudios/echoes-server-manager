@@ -156,7 +156,8 @@ type rt struct {
 	// role checks that it did not change while it read.
 	hiddenGen uint64
 	// serverID is the Steam server id the running server logged, "" while
-	// none is known. It changes at every start and is never stored.
+	// none is known. It is new at every start unless the server logged on
+	// with a Steam login token, and is never stored.
 	serverID string
 	// auto is the scheduler's state of an automatic update.
 	auto autoState
@@ -549,7 +550,8 @@ func (m *Manager) serverConfirms(v View) bool {
 		return false
 	}
 	return (!v.Secrets.ServerPasswordSet || s.ServerPasswordSet) && (!v.Secrets.AdminPasswordSet || s.AdminPasswordSet) &&
-		(!v.Secrets.AnnouncementsTokenSet || s.AnnouncementsTokenSet) && (!v.Secrets.ProblemReportTokenSet || s.ProblemReportTokenSet)
+		(!v.Secrets.AnnouncementsTokenSet || s.AnnouncementsTokenSet) && (!v.Secrets.ProblemReportTokenSet || s.ProblemReportTokenSet) &&
+		(!v.Secrets.SteamLoginTokenSet || s.SteamLoginTokenSet)
 }
 
 // List returns every instance, sorted by name.
@@ -973,9 +975,9 @@ func (m *Manager) secretFlags(name string) SecretFlags {
 	return s.flags()
 }
 
-// SetSecrets changes the server and admin passwords and the announcements
-// and problem report tokens. They are used from the next start;
-// restartRequired says the instance is running.
+// SetSecrets changes the server and admin passwords and the announcements,
+// problem report and Steam login tokens. They are used from the next
+// start; restartRequired says the instance is running.
 func (m *Manager) SetSecrets(name string, req SecretsRequest) (flags SecretFlags, restartRequired bool, err error) {
 	flags, _, restartRequired, err = m.SetSecretsIf(name, req, Condition{})
 	return flags, restartRequired, err
