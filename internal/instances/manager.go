@@ -438,6 +438,21 @@ func (m *Manager) get(name string) (*rt, error) {
 	return nil, fault.NotFoundf("instance %q not found", name)
 }
 
+// lockLive takes the lifecycle lock of in (in.op) and checks that in is
+// still the instance its name lists. A call that got the instance before a
+// delete and waited for the lock behind it finds it gone (not found), and
+// so never starts, stops, backs up, changes or deletes what is no longer
+// there, nor a newer instance of the same name. On an error the lock is not
+// held.
+func (m *Manager) lockLive(in *rt) error {
+	in.op.Lock()
+	if m.lookup(in.name) != in {
+		in.op.Unlock()
+		return fault.NotFoundf("instance %q not found", in.name)
+	}
+	return nil
+}
+
 func (m *Manager) all() []*rt {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -591,8 +606,16 @@ func (m *Manager) Status(name string) (Status, error) {
 		return Status{}, err
 	}
 	in.mu.Lock()
-	defer in.mu.Unlock()
-	return in.status, nil
+	st := in.status
+	in.mu.Unlock()
+	// What the stored state never holds (see Status.SteamID): read now.
+	if sec, err := m.readSecrets(name); err == nil {
+		st.SteamLoginTokenSet = sec.SteamLoginToken != ""
+	}
+	if a, _ := m.readSteamAccount(name); a != nil {
+		st.SteamID = a.SteamID
+	}
+	return st, nil
 }
 
 // Create makes a new instance. It is stopped until started.
@@ -769,7 +792,9 @@ func (m *Manager) PatchIf(name string, req PatchRequest, cond Condition) (v View
 	if req.Build != nil {
 		return View{}, false, invalid("build", "is changed with an update, not here")
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return View{}, false, err
+	}
 	defer in.op.Unlock()
 	in.mu.Lock()
 	old := in.cfg.clone()
@@ -888,7 +913,9 @@ func (m *Manager) Delete(ctx context.Context, name string, purgeBackups bool) (D
 	if err != nil {
 		return DeleteResult{}, err
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return DeleteResult{}, err
+	}
 	defer in.op.Unlock()
 	in.mu.Lock()
 	state := in.status.State
@@ -897,11 +924,16 @@ func (m *Manager) Delete(ctx context.Context, name string, purgeBackups bool) (D
 		return DeleteResult{}, fault.New(fault.Conflict, "instance_running", "instance %s is running; stop it first", name)
 	}
 	res := DeleteResult{Deleted: name}
-	acct, err := m.readSteamAccount(name)
-	if err != nil {
-		return DeleteResult{}, err
-	}
-	if acct != nil {
+	switch acct, err := m.readSteamAccount(name); {
+	case err != nil:
+		// The record of its account cannot be read: the instance is still
+		// deleted, and the result says that an account may be left in Steam
+		// and that ESM does not know which.
+		m.log.Warn("the Steam game server account file of a deleted instance cannot be read; an account may be left in Steam",
+			"instance", name, "err", err)
+		res.SteamAccount = &SteamAccountDeletion{Error: "the record of its Steam game server account cannot be read, so it is not known " +
+			"which account it had: look for one with the memo esm:" + name + " in Steam's list of game server accounts"}
+	case acct != nil:
 		res.SteamAccount = m.deleteSteamAccount(context.WithoutCancel(ctx), name, acct.SteamID)
 	}
 	if err := m.removeLocal(in, "deleted"); err != nil {
@@ -922,7 +954,9 @@ func (m *Manager) Delete(ctx context.Context, name string, purgeBackups bool) (D
 func (m *Manager) removeLocal(in *rt, reason string) error {
 	name := in.name
 	m.mu.Lock()
-	delete(m.insts, name)
+	if m.insts[name] == in {
+		delete(m.insts, name)
+	}
 	m.mu.Unlock()
 	in.mu.Lock()
 	in.gen++
@@ -1072,7 +1106,9 @@ func (m *Manager) SetSecretsIf(name string, req SecretsRequest, cond Condition) 
 	if err := req.check(); err != nil {
 		return SecretFlags{}, 0, false, err
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return SecretFlags{}, 0, false, err
+	}
 	defer in.op.Unlock()
 	in.mu.Lock()
 	revision = in.revision

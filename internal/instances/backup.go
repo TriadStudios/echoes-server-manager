@@ -74,7 +74,9 @@ func (m *Manager) Backup(ctx context.Context, name, reason string) (Backup, erro
 	if reason == "" {
 		reason = ReasonManual
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return Backup{}, err
+	}
 	defer in.op.Unlock()
 	return m.backupLocked(context.WithoutCancel(ctx), in, reason, "", true)
 }
@@ -319,7 +321,9 @@ func (m *Manager) Restore(ctx context.Context, name, id string) (Status, error) 
 		return Status{}, err
 	}
 	ctx = context.WithoutCancel(ctx)
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return Status{}, err
+	}
 	defer in.op.Unlock()
 	wasRunning := m.alive(name)
 	if wasRunning {
@@ -465,7 +469,9 @@ func (m *Manager) update(ctx context.Context, name, to string, auto bool) (Statu
 		return Status{}, err
 	}
 	ctx = context.WithoutCancel(ctx)
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return Status{}, err
+	}
 	defer in.op.Unlock()
 	release := m.holdBuilds(in, to)
 	defer release()

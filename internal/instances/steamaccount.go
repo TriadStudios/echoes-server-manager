@@ -44,7 +44,9 @@ type SteamAccount struct {
 }
 
 // SteamAccountDeletion says what became of an instance's Steam game server
-// account when the instance was deleted.
+// account when the instance was deleted. SteamID is "" when the record of
+// the account could not be read (Error says so): an account may then be
+// left in Steam, and ESM does not know which.
 type SteamAccountDeletion struct {
 	SteamID string `json:"steam_id"`
 	// Deleted says that Steam deleted it. When it did not, Error says why,
@@ -200,11 +202,10 @@ func (m *Manager) SteamToken(ctx context.Context, name, mode string) (SteamToken
 	if err := m.steamReady(); err != nil {
 		return SteamTokenResult{}, err
 	}
-	in.op.Lock()
-	defer in.op.Unlock()
-	if m.lookup(name) != in {
-		return SteamTokenResult{}, fault.NotFoundf("instance %s not found", name)
+	if err := m.lockLive(in); err != nil {
+		return SteamTokenResult{}, err
 	}
+	defer in.op.Unlock()
 	acct, err := m.readSteamAccount(name)
 	if err != nil {
 		return SteamTokenResult{}, err
@@ -250,11 +251,10 @@ func (m *Manager) DeleteSteamToken(ctx context.Context, name string) (SteamToken
 	if err != nil {
 		return SteamTokenResult{}, err
 	}
-	in.op.Lock()
-	defer in.op.Unlock()
-	if m.lookup(name) != in {
-		return SteamTokenResult{}, fault.NotFoundf("instance %s not found", name)
+	if err := m.lockLive(in); err != nil {
+		return SteamTokenResult{}, err
 	}
+	defer in.op.Unlock()
 	acct, err := m.readSteamAccount(name)
 	if err != nil {
 		return SteamTokenResult{}, err

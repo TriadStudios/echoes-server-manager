@@ -33,9 +33,12 @@ func (e *env) deleteCmd(args []string) error {
 		line += " and its backups"
 	}
 	if d := out.SteamAccount; d != nil {
-		if d.Deleted {
+		switch {
+		case d.Deleted:
 			line += "; its Steam game server account " + d.SteamID + " is deleted too"
-		} else {
+		case d.SteamID == "":
+			line += "; WARNING: a Steam game server account may be left in Steam (" + d.Error + ")"
+		default:
 			line += "; WARNING: its Steam game server account " + d.SteamID + " was NOT deleted (" + d.Error +
 				"): delete it in the Steamworks game server account page"
 		}

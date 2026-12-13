@@ -586,8 +586,11 @@ func (s *Server) deleteInstance(w http.ResponseWriter, r *http.Request, c *call)
 	if d := res.SteamAccount; d != nil && !d.Deleted {
 		// The instance is gone, its Steam account is not: the audit log
 		// says so in an entry of its own, which never passes as done.
-		s.auditLeftUndone(c, "instance.steam_account.delete", name,
-			"instance "+name+" was deleted, but its Steam game server account "+d.SteamID+" was not: "+d.Error)
+		which := "its Steam game server account " + d.SteamID
+		if d.SteamID == "" {
+			which = "its Steam game server account (which one is not known)"
+		}
+		s.auditLeftUndone(c, "instance.steam_account.delete", name, "instance "+name+" was deleted, but "+which+" was not: "+d.Error)
 	}
 	return writeJSON(w, http.StatusOK, Deleted{Deleted: name, SteamAccount: res.SteamAccount})
 }

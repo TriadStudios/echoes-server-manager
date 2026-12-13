@@ -71,9 +71,10 @@ type Status struct {
 	// SteamID is the Steam id of the Steam game server account ESM made for
 	// the instance, and SteamLoginTokenSet says that it has a Steam login
 	// token (never the token). Both are filled when the status is read
-	// (GET instance, GET status), never stored in state.json or sent in a
-	// state event, and are left out of the JSON when empty, so a state file
-	// stays readable by an earlier release.
+	// (Manager.Status and a view: GET instance, GET status, and the answers
+	// of start, stop and the other calls that answer a status), never stored
+	// in state.json or sent in a state event, and are left out of the JSON
+	// when empty, so a state file stays readable by an earlier release.
 	SteamID            string `json:"steam_id,omitempty"`
 	SteamLoginTokenSet bool   `json:"steam_login_token_set,omitempty"`
 }

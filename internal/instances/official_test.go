@@ -20,7 +20,7 @@ import (
 // may hold it.
 const officialKey = "OFFICIALKEY0123456789abcdefABCDEF"
 
-const officialApp = 5607490
+const officialApp = 3694520
 
 // officialRig is a rig whose manager makes Steam game server accounts at
 // the stand-in s, with steam_app_id set and, when withKey, the key set.
@@ -28,7 +28,7 @@ func officialRig(t *testing.T, withKey bool) (*rig, *testkit.SteamWeb, *steamweb
 	t.Helper()
 	s := testkit.NewSteamWeb(t, officialKey, officialApp)
 	var web *steamweb.Manager
-	r := newRigWith(t, func(c *config.Config) { c.SteamAppID = "5607490" }, func(st *store.Store, cfg *config.Config) SteamAccounts {
+	r := newRigWith(t, func(c *config.Config) { c.SteamAppID = "3694520" }, func(st *store.Store, cfg *config.Config) SteamAccounts {
 		c, err := steamweb.NewClient(s.URL, s.Client)
 		if err != nil {
 			t.Fatal(err)
@@ -102,16 +102,21 @@ func TestOfficialInstance(t *testing.T) {
 	}
 	b, _ := json.Marshal(v)
 	noSteamSecrets(t, s, "the view", string(b))
-	if st, _ := r.m.Status("alpha"); st.SteamID != "" {
-		t.Fatalf("the live status (state.json, events) carries the Steam id: %+v", st)
+	// The status a call answers (start, stop, ...) says it too, read when
+	// it is asked for; the stored state (state.json, events) never does.
+	if st, _ := r.m.Status("alpha"); st.SteamID != a.SteamID || !st.SteamLoginTokenSet {
+		t.Fatalf("status: %+v", st)
 	}
 	if b, err := r.st.ReadFile(stateFile("alpha")); err != nil || strings.Contains(string(b), "steam") {
 		t.Fatalf("state.json: %s %v", b, err)
 	}
 
 	// Its server logs on with the token.
-	if _, err := r.m.Start(ctx, "alpha", true); err != nil {
-		t.Fatal(err)
+	if st, err := r.m.Start(ctx, "alpha", true); err != nil || st.SteamID != a.SteamID || !st.SteamLoginTokenSet {
+		t.Fatalf("start: %+v %v", st, err)
+	}
+	if b, err := r.st.ReadFile(stateFile("alpha")); err != nil || strings.Contains(string(b), "steam") {
+		t.Fatalf("state.json of the running server: %s %v", b, err)
 	}
 	if sec, ok := r.runSecrets("alpha"); !ok || sec.SteamLoginToken != a.LoginToken {
 		t.Fatalf("the server's secrets file holds no or another Steam login token")
@@ -214,6 +219,24 @@ func TestOfficialInstance(t *testing.T) {
 		t.Fatalf("delete beta: %+v %v", del, err)
 	}
 
+	// A record of the account that cannot be read does not stop the
+	// delete: the instance goes, and the result says that an account may be
+	// left in Steam, not knowing which.
+	if _, err := r.m.Create(officialRequest("delta")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.WriteFile(steamAccountFile("delta"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	del, err = r.m.Delete(ctx, "delta", false)
+	if err != nil || del.SteamAccount == nil || del.SteamAccount.Deleted || del.SteamAccount.SteamID != "" ||
+		!strings.Contains(del.SteamAccount.Error, "esm:delta") {
+		t.Fatalf("delete with an unreadable account record: %+v %v", del.SteamAccount, err)
+	}
+	if _, err := r.m.Get("delta"); !fault.Is(err, fault.NotFound) || r.st.Exists(instDir("delta")) {
+		t.Fatalf("delta is still there: %v", err)
+	}
+
 	noSteamSecrets(t, s, "the manager's log", r.log.String())
 	for _, req := range s.Requests() {
 		if req.Query != "" || strings.Contains(req.Path, officialKey) {
@@ -239,7 +262,7 @@ func TestOfficialCreateRollsBack(t *testing.T) {
 	if _, err := r.m.Create(officialRequest("alpha")); fault.CodeOf(err) != steamweb.CodeAppIDNotSet {
 		t.Fatalf("no app id: %v", err)
 	}
-	r.cfg.SteamAppID = "5607490"
+	r.cfg.SteamAppID = "3694520"
 	if len(s.Requests()) != 1 { // the key's check
 		t.Fatalf("Steam was called %d times", len(s.Requests()))
 	}
