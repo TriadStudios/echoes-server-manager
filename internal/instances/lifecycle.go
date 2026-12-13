@@ -242,7 +242,7 @@ func (m *Manager) launchOf(cfg Instance, sec Secrets, mapName string) (gameserve
 		Map: mapName, GamePort: cfg.Ports.Game, QueryPort: cfg.Ports.Query,
 		MaxPlayers: cfg.MaxPlayers, ServerName: name, WorldName: cfg.World, Listed: cfg.Listed, Rules: cfg.Rules,
 		UserDir: abs[0], LogFile: abs[1], Delivery: cfg.SecretDelivery, SecretsFile: abs[2],
-		ExtraArgs: cfg.ExtraArgs,
+		ClusterID: cfg.Cluster, ExtraArgs: cfg.ExtraArgs,
 	}
 	if cfg.SecretDelivery == gameserver.DeliveryCommandLine {
 		l.Secrets = sec.forServer()

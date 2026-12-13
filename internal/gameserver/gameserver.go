@@ -85,6 +85,15 @@ const SteamServerNameSwitch = "-SteamServerName"
 // characters.
 const MaxServerNameBytes = 63
 
+// ClusterIDSwitch names the cluster an instance belongs to:
+// -ClusterId=<cluster>, passed only when the instance has a cluster. The
+// game shows the cluster and filters its server list by it. UNCONFIRMED: the
+// game's reader of the switch (EchoesOfDurinn#649) has not shipped yet; a
+// server that does not know it reads it as a switch it ignores. A cluster is
+// lower-case letters, digits and "-", and a cluster set or changed follows
+// CheckValue like every other value on the command line.
+const ClusterIDSwitch = "-ClusterId"
+
 // MultihomeSwitch is the engine's bind-address switch. ESM never passes it
 // and refuses it as a rule or an extra argument. CONFIRMED on a real host:
 // with it the server advertises the bind address where its Steam identity
@@ -112,6 +121,9 @@ type Launch struct {
 	UserDir string
 	// LogFile is the absolute path of the server log file.
 	LogFile string
+	// ClusterID is the instance's cluster, "" for none (see
+	// ClusterIDSwitch).
+	ClusterID string
 	// Rules are game settings; each becomes -Key=Value, sorted by key. A
 	// list setting of the catalog is written as ListValue writes it.
 	// CONFIRMED: every key of the game's server settings works as a switch.
@@ -136,7 +148,8 @@ type Launch struct {
 // Args builds the argument list (without the executable). It never builds a
 // shell string. Order: the map, -unattended, -Port, -QueryPort,
 // -ServerName, -SteamServerName (the same name), -WorldName, -MaxPlayers,
-// -ListInBrowser, -UserDir, -abslog, the rules sorted by key, the
+// -ListInBrowser, -UserDir, -abslog, -ClusterId (only with a cluster),
+// the rules sorted by key, the
 // passwords and tokens (the secrets file switch; or, with
 // DeliveryCommandLine, -Password, -AdminPassword, -AnnouncementsToken,
 // -ProblemReportToken and -SteamLoginToken when set), then the extra args.
@@ -163,6 +176,7 @@ func (l Launch) Args() []string {
 		{ListInBrowserSwitch, boolWord(l.Listed)},
 		{UserDirSwitch, l.UserDir},
 		{LogFileSwitch, l.LogFile},
+		{ClusterIDSwitch, l.ClusterID},
 	} {
 		if s[1] != "" {
 			argv = append(argv, s[0]+"="+s[1])
@@ -227,13 +241,15 @@ func boolWord(b bool) string {
 // repeat them. -SteamServerName is one from this version on: a rule or an
 // extra argument naming it that an earlier version stored stays passed
 // after ESM's own, which the server reads first (see
-// instances.Instance.storedUnsafe).
+// instances.Instance.storedUnsafe). So is -ClusterId, which ESM sets from
+// the instance's cluster, from the release that passes it on.
 var reserved = []string{
 	switchName(UnattendedSwitch), switchName(PortSwitch), switchName(QueryPortSwitch),
 	switchName(ServerNameSwitch), switchName(SteamServerNameSwitch), switchName(WorldNameSwitch), switchName(MaxPlayersSwitch),
 	switchName(ListInBrowserSwitch), switchName(UserDirSwitch), switchName(LogFileSwitch),
 	switchName(ServerPasswordSwitch), switchName(AdminPasswordSwitch), switchName(SecretsFileSwitch),
 	switchName(AnnouncementsTokenSwitch), switchName(ProblemReportTokenSwitch), switchName(SteamLoginTokenSwitch),
+	switchName(ClusterIDSwitch),
 }
 
 // switchName is a switch name as it is compared: lower case, no dashes in

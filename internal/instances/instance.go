@@ -491,8 +491,8 @@ func (in *Instance) Validate() error {
 // The server joins its arguments into one line and finds its switches
 // anywhere in it (see gameserver.CheckValue), so everything an operator
 // sets that goes onto its command line follows one set of rules: the
-// display name, the world name, the map, every rule value and the value
-// of every extra argument pass gameserver.CheckValue. A rule key, and the
+// display name, the world name, the map, the cluster, every rule value and
+// the value of every extra argument pass gameserver.CheckValue. A rule key, and the
 // switch name of an extra argument ("-Name" or "-Name=Value"), is ASCII
 // letters and digits only (gameserver.PlainSwitchName), does not hold a
 // switch the engine searches for as plain text unless it is that switch
@@ -524,6 +524,18 @@ func (in *Instance) checkChanges(old *Instance, now time.Time) error {
 	}
 	if old == nil || in.World != old.World {
 		if err := checkValue("world", "the world name", in.World); err != nil {
+			return err
+		}
+	}
+	// The cluster goes on the command line as -ClusterId (see
+	// gameserver.ClusterIDSwitch). Its pattern keeps it to lower-case
+	// letters, digits and "-", which still lets through a name the engine
+	// searches for ("x-tracehost") or a "-" that could start a switch.
+	if (old == nil || in.Cluster != old.Cluster) && in.Cluster != "" {
+		if err := unsafeArgument("cluster", "the cluster", in.Cluster); err != nil {
+			return err
+		}
+		if err := checkValue("cluster", "the cluster", in.Cluster); err != nil {
 			return err
 		}
 	}
@@ -682,8 +694,8 @@ func (s switchNames) repeatedBefore(i int) bool {
 // checkChanges) and that ESM keeps passing as an earlier version stored
 // them, so the server may read them otherwise than ESM shows: the name
 // (which is in the folders on the command line, and cannot be changed),
-// the display name, the world name and the map by their field, a rule as
-// "rules.<key>", an extra argument by its position from 1
+// the display name, the world name, the map and the cluster by their
+// field, a rule as "rules.<key>", an extra argument by its position from 1
 // ("extra_args.2", never by what it holds), and a secret by its field.
 // An empty rule, and an extra argument that ends in "=", is among them; it
 // is left off the command line (gameserver.Launch.Args). Of switches with
@@ -726,6 +738,11 @@ func (in Instance) storedUnsafe(s Secrets) []string {
 	}
 	if in.Map != "" && (mapIsSwitch(in.Map) || unsafe(in.Map)) {
 		out = append(out, "map")
+	}
+	// A cluster stored before ESM passed it to the server was never checked
+	// as a value on the command line.
+	if in.Cluster != "" && unsafe(in.Cluster) {
+		out = append(out, "cluster")
 	}
 	names := in.switchNames()
 	for i, k := range slices.Sorted(maps.Keys(in.Rules)) {
