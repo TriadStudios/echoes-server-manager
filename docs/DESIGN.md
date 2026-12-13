@@ -764,10 +764,11 @@ those itself, with the box's Steam Web API key.
   (seen with a real key, 2026-12-13, when a GET with the header listed the
   accounts). `CreateAccount`, `ResetLoginToken` and `DeleteAccount` are
   POSTs with a form-encoded body that holds the key and the call's fields
-  (Steam refuses a GET to them with 405 and answers a POST with a bad key
-  403; with a real key they are UNCONFIRMED, as they change accounts and
-  no test has called them). The test stand-in answers the wrong method of
-  each with 405, as Steam does. The methods: `CreateAccount` (appid `steam_app_id`, memo
+  (Steam answers such a POST with a bad key 403, so it takes the method;
+  with a real key they are UNCONFIRMED, as they change accounts and no
+  test has called them). The test stand-in answers the wrong method of
+  each with 405: as Steam does for a POST to `GetAccountList`; what Steam
+  answers a GET to the other three was not tried. The methods: `CreateAccount` (appid `steam_app_id`, memo
   `esm:<instance>@<host name>`, at most 64 bytes) answers the account's
   `steamid` and `login_token`; `ResetLoginToken` a new `login_token`;
   `DeleteAccount` nothing; `GetAccountList` the account's game server

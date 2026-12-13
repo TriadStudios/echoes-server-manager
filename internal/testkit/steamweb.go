@@ -19,10 +19,11 @@ import (
 // SteamWeb is a stand-in for Steam's Web API (IGameServersService), served
 // over TLS by an httptest server: the calls ESM makes reach it through the
 // real HTTP client. It takes the key Key and refuses any other with 403,
-// as Steam does. Like Steam it answers a call made with the wrong HTTP
-// method with 405 and an HTML page: GetAccountList is a GET, and
-// CreateAccount, ResetLoginToken and DeleteAccount are POSTs (Steam, seen
-// 2026-12-13). It takes the key of a GET from the x-webapi-key header and
+// as Steam does. It answers a call made with the wrong HTTP method with 405
+// and an HTML page: GetAccountList is a GET, and CreateAccount,
+// ResetLoginToken and DeleteAccount are POSTs. Steam was seen (2026-12-13)
+// to answer a POST to GetAccountList so, and a POST with a bad key to the
+// other three 403; what it answers a GET to those three was not tried. It takes the key of a GET from the x-webapi-key header and
 // that of a POST from its form body, and refuses a key in the query string
 // (which Steam would take) with 403, so that a test catches a key put in a
 // URL. It records every request, so a test can check where the key was sent.

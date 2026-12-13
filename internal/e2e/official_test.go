@@ -325,11 +325,23 @@ func TestOfficialServersWithSteam(t *testing.T) {
 	stream.cancel()
 	gotMu.Lock()
 	nEvents := len(got)
+	nState := 0
 	for _, e := range got {
 		b, _ := json.Marshal(e)
 		shown.add("event", string(b))
+		// The Steam id and token flag are read for an answer, never put in
+		// a state event.
+		if e.Type == events.TypeState {
+			nState++
+			if strings.Contains(string(e.Data), "steam") {
+				t.Errorf("a state event carries Steam fields: %s", e.Data)
+			}
+		}
 	}
 	gotMu.Unlock()
+	if nState == 0 {
+		t.Error("no state event was seen")
+	}
 	if len(s.Tokens()) < 5 || nEvents == 0 || !strings.Contains(shown.all(), alphaID) {
 		t.Fatalf("the test saw too little: %d tokens, %d events", len(s.Tokens()), nEvents)
 	}
