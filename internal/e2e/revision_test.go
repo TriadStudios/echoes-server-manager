@@ -360,11 +360,21 @@ func TestSiteTokenAndIfMatch(t *testing.T) {
 	if st, _, raw = h.callWith(site, "PATCH", path, map[string]any{"display_name": "Alpha 3"}, ifMatch("banana")); st != http.StatusBadRequest || errorOf(t, raw).Code != "bad_if_match" {
 		t.Fatalf("site token, a malformed If-Match: %d %s", st, raw)
 	}
-	// Secrets stay the admin's.
-	for _, c := range []http.Header{nil, ifMatch("*"), ifMatch(`"1"`)} {
-		if st, _, raw = h.callWith(site, "PUT", path+"/secrets", map[string]any{"server_password": "join me 7"}, c); st != http.StatusForbidden || errorOf(t, raw).Code != "forbidden" {
-			t.Fatalf("site token, secrets with If-Match %q: %d %s", c.Values("If-Match"), st, raw)
+	// The tokens among the secrets stay the admin's, whatever If-Match
+	// says; the passwords are the site's, conditional like a change.
+	for _, c := range []http.Header{nil, ifMatch("*"), ifMatch(`"1"`), ifMatch("banana")} {
+		if st, _, raw = h.callWith(site, "PUT", path+"/secrets", map[string]any{"server_password": "join me 7", "steam_login_token": "ABCDEFGH12345678"},
+			c); st != http.StatusForbidden || errorOf(t, raw).Code != api.CodeSecretAdminOnly {
+			t.Fatalf("site token, a token with If-Match %q: %d %s", c.Values("If-Match"), st, raw)
 		}
+	}
+	if st, _, raw = h.callWith(site, "PUT", path+"/secrets", map[string]any{"server_password": "join me 7"}, ifMatch(`"1"`)); st != http.StatusPreconditionFailed ||
+		errorOf(t, raw).Code != "changed" {
+		t.Fatalf("site token, a password with a stale If-Match: %d %s", st, raw)
+	}
+	if st, _, raw = h.callWith(site, "PUT", path+"/secrets", map[string]any{"server_password": "join me 7"}, ifMatch("*")); st != http.StatusOK ||
+		!strings.Contains(raw, `"server_password_set":true`) || strings.Contains(raw, "join me 7") {
+		t.Fatalf("site token, a password with If-Match *: %d %s", st, raw)
 	}
 	// It reads the revision like every role.
 	if st, hdr, raw = h.callWith(site, "GET", path, nil, nil); st != http.StatusOK || hdr.Get("ETag") == "" || !strings.Contains(raw, `"revision":`) {
@@ -432,6 +442,13 @@ func TestChecksOfAChangeWithIfMatchRunInTheDocumentedOrder(t *testing.T) {
 		{"site, a malformed If-Match, a build", site, "PATCH", path, map[string]any{"build": "1.0"}, ifMatch("7"), 403, "forbidden"},
 		{"site, a stale If-Match, a field it may change", site, "PATCH", path, map[string]any{"display_name": "x"}, stale, 412, "changed"},
 		{"site, a malformed If-Match, a field it may change", site, "PATCH", path, map[string]any{"display_name": "x"}, ifMatch("7"), 400, "bad_if_match"},
+		{"site, a stale If-Match, a token", site, "PUT", path + "/secrets", map[string]any{"problem_report_token": "ABCDEFGH12345678"}, stale, 403,
+			api.CodeSecretAdminOnly},
+		{"site, a malformed If-Match, a token", site, "PUT", path + "/secrets", map[string]any{"problem_report_token": "ABCDEFGH12345678"}, ifMatch("7"), 403,
+			api.CodeSecretAdminOnly},
+		{"site, a malformed If-Match, a password", site, "PUT", path + "/secrets", map[string]any{"server_password": "join me 7"}, ifMatch("7"), 400, "bad_if_match"},
+		{"site, a stale If-Match, a short password", site, "PUT", path + "/secrets", map[string]any{"server_password": "short"}, stale, 422, "password_too_short"},
+		{"site, a stale If-Match, a password", site, "PUT", path + "/secrets", map[string]any{"server_password": "join me 7"}, stale, 412, "changed"},
 	} {
 		st, _, raw := h.callWith(c.token, c.method, c.path, c.body, c.lines)
 		if got := errorOf(t, raw); st != c.status || got.Code != c.code {

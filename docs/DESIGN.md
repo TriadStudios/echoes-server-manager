@@ -28,7 +28,7 @@ ESM is not:
 | root     | The folder ESM owns (`--root`, `$ESM_ROOT`, default `~/durinn`). |
 | build    | One version of the game server files, installed read-only under `builds/<version>/`. |
 | instance | One configured game server: settings, data folder, backups. It runs one build at a time. |
-| cluster  | A label that groups instances (stored and listed; no behaviour yet). |
+| cluster  | A label that groups instances: stored, listed, and passed to the server as `-ClusterId=` (see [The real server](#the-real-server)). |
 | channel  | `live` or `test`. Every build and every instance has one, and an instance only runs builds of its channel. |
 
 ## Shape
@@ -76,6 +76,9 @@ return the JSON 404 error.
                                users.json)
     tokens.json                API tokens (SHA-256 only)
     steam.json                 branch passwords of the Steam sources (0600)
+    steam-web-api.json         the Steam Web API key that official instances'
+                               Steam game server accounts are made with,
+                               when it was set and last checked (0600)
     api-listener.key           key of the certificate ESM made for the API
                                listener (0600; only with api_listener and
                                no tls_cert of its own)
@@ -95,7 +98,14 @@ return the JSON 404 error.
     <name>/
       instance.json            settings
       revision                 the instance's revision, a number (none: 1)
-      secrets.json             server and admin passwords (0600)
+      secrets.json             server and admin passwords and the tokens
+                               (0600)
+      steam-account.json       the Steam game server account ESM made for
+                               it (an official instance): its Steam id and
+                               when it was made and its token replaced; not
+                               secret (the token is in secrets.json). A file
+                               of its own, so older releases still read
+                               instance.json
       data/                    the server's own folder (-UserDir)
         Saved/SaveGames/...    its world saves (what backups copy)
       logs/
@@ -155,7 +165,7 @@ are refused, so typos are reported.
 |--------------------|---------|
 | `name`             | `^[a-z][a-z0-9-]{0,31}$`, fixed. It is in the folders ESM puts on the server command line, so a new name may not hold a name the engine searches that line for (see [Game settings](#game-settings)). |
 | `display_name`     | Name shown to players (the server name); empty means the instance name. Set or changed, at most 63 bytes of UTF-8 (63 characters of plain ASCII); one of 64 bytes that an earlier version stored is kept (see below). Passed twice with the same value: as `-ServerName=` and as `-SteamServerName=`, the name for Steam's server list (see below). A change reaches a running server at its next start. |
-| `cluster`          | Optional label. |
+| `cluster`          | Optional label (lower-case letters, digits and `-`). Passed to the server as `-ClusterId=<cluster>`, so a cluster set or changed follows the rules for values on the command line. |
 | `channel`          | `live` or `test`; must match the build. |
 | `build`            | Current build. Changed only by an update. |
 | `map`              | Map to load; empty means the build's `default_map`. A start without either is refused (409 `no_map`). |
@@ -275,8 +285,9 @@ from the web page, the command line or another client. An instance has a
 
 - **The revision.** A whole number, 1 when the instance is made. Every
   stored change of the instance adds 1: a `PATCH` (one that sets nothing
-  too, which stores the file as every `PATCH` does), a `PUT .../secrets`,
-  and a switch of the build (an update, the roll back of one that did not
+  too, which stores the file as every `PATCH` does), a `PUT .../secrets`, a
+  login token stored or cleared by `.../steam-token` (and so the making of an
+  official instance, which starts at 2), and a switch of the build (an update, the roll back of one that did not
   get ready, an automatic update, the roll back of an unproven one).
   Reading, a refused change and a change of state (start, stop, a crash) add
   nothing. `GET /instances`, `GET /instances/{name}` and every answer that
@@ -336,8 +347,9 @@ from the web page, the command line or another client. An instance has a
   the revision moved by that operation's build switch, and is refused if it
   was made for the revision read before.
 - **The order of the checks.** The role of the route; for a token of the
-  site role its limits on the body of a `PATCH` (403, see [The site
-  role](#the-site-role)), which come before everything else about the call;
+  site role its limits on the body of a `PATCH` or a `PUT .../secrets` (403,
+  see [The site role](#the-site-role)), which come before everything else
+  about the call;
   the body (400); the form of `If-Match` (400); the instance (404); what the
   request holds that is wrong whatever the instance is (a `build` in a
   `PATCH`, 422 `invalid`; the length or the characters of a password or token
@@ -671,10 +683,12 @@ The Steam login token is a game server login token made on Steam, one per
 server (32 hex digits today, which the rules above take). With it the
 server logs on to Steam as the same server at every start, and so keeps
 its Steam id; without it the server logs on anonymously and gets a new id
-at each start. ESM only hands it to the server, under the key
+at each start. ESM hands it to the server, under the key
 `steam_login_token` in the secrets file or as `-SteamLoginToken=` in the
-compatibility mode; what the server does with it is UNCONFIRMED (see
-[The real server](#the-real-server)).
+compatibility mode; what the server does with it is UNCONFIRMED on a real
+host (see [The real server](#the-real-server)). It is set by hand with
+`PUT .../secrets`, or made by ESM itself: see
+[Official instances and Steam game server accounts](#official-instances-and-steam-game-server-accounts).
 
 A password has at least 8 characters (422 `password_too_short`; a choice
 made for now, it can only be raised later). A password may not occur, in
@@ -707,21 +721,120 @@ repeats from its command line holds one. There is nothing to scrub: the
 process list, the server's log and output, and everything ESM says have no
 password in them to begin with.
 
-**This needs the game server to read the file, and the real server does
-not do that yet.** A per-instance config file that the server reads its
-passwords from is a planned item on the game side, and it is the one
-dependency that removes the compatibility mode below. The switch name
-and the file format above are ESM's proposal and are marked UNCONFIRMED in
-the adapter. A server build that does not read the file does not get the
-passwords and runs *without* them. ESM cannot prevent that, but it shows
-it: the server's status file says which passwords and tokens the server
-took (`server_password_set`, `admin_password_set`,
+**The game server reads the file.** Its source (the
+`DurinnServerSecrets` reader that came with EchoesOfDurinn#571) takes
+`-SecretsFile=<absolute path>` and the five members above, and does not
+start on a file it cannot use. That is read from the game's source; ESM's
+own tests run a fake server, and no real host has yet been seen taking its
+passwords from the file. A server build from before the reader does not get
+the passwords and runs *without* them. ESM cannot prevent that, but it
+shows it: the server's status file says which passwords and tokens the
+server took (`server_password_set`, `admin_password_set`,
 `announcements_token_set`, `problem_report_token_set`,
-`steam_login_token_set`, never the values),
-and an instance whose running server does not confirm the passwords and
-tokens that are set carries the warning `secrets_unconfirmed`. Until the game reads the file,
-an instance that needs a password on a real server has to use the
-compatibility mode below.
+`steam_login_token_set`, never the values), and an instance whose running
+server does not confirm the passwords and tokens that are set carries the
+warning `secrets_unconfirmed`. Such an old build needs the compatibility
+mode below.
+
+### Official instances and Steam game server accounts
+
+An official server logs on to Steam with a game server login token of its
+own, made on the Steam account that owns the game. ESM makes and keeps
+those itself, with the box's Steam Web API key.
+
+- **The key.** A box-level secret: `PUT /api/v1/steam-api-key` (or
+  `esm steam-api-key set`, which reads it from standard input) checks it
+  with one call to Steam (`GetAccountList`) and keeps it only when Steam
+  takes it (422 `steam_key_refused` when Steam refuses it, 422
+  `steam_failed` when it cannot be checked), in
+  `secrets/steam-web-api.json` (0600). The check is made without holding
+  the key's lock; a set or clear by another call in the meantime makes it
+  store nothing (409 `steam_api_key_changed`), so a clear is never undone by
+  a set that started before it. `GET` (`esm steam-api-key status`)
+  says whether one is set, when it was set and last checked, and
+  `steam_app_id`; never the key. `DELETE` (`esm steam-api-key clear`)
+  removes it, with no call to Steam: the accounts made with it stay. All
+  three are an admin's alone; the site role gets 403. The key is never
+  logged, written to the audit log, put in an event, an error or an answer.
+- **The calls.** `internal/steamweb`, over HTTPS to
+  `https://api.steampowered.com/IGameServersService/<Method>/v1/`, and the
+  key never in a URL, so no error that repeats a URL can carry it.
+  `GetAccountList` is a GET with no body and nothing in the query, its key
+  in the `x-webapi-key` request header: Steam answers a POST to it with 405
+  (seen with a real key, 2026-12-13, when a GET with the header listed the
+  accounts). `CreateAccount`, `ResetLoginToken` and `DeleteAccount` are
+  POSTs with a form-encoded body that holds the key and the call's fields
+  (Steam answers such a POST with a bad key 403, so it takes the method;
+  with a real key they are UNCONFIRMED, as they change accounts and no
+  test has called them). The test stand-in answers the wrong method of
+  each with 405: as Steam does for a POST to `GetAccountList`; what Steam
+  answers a GET to the other three was not tried. The methods: `CreateAccount` (appid `steam_app_id`, memo
+  `esm:<instance>@<host name>`, at most 64 bytes) answers the account's
+  `steamid` and `login_token`; `ResetLoginToken` a new `login_token`;
+  `DeleteAccount` nothing; `GetAccountList` the account's game server
+  accounts. An answer that is not 200, has an `X-eresult` other than 1, has
+  no `response` object or lacks a field the call needs is an error
+  (`steam_failed`, with Steam's result code); 401 and 403 are
+  `steam_key_refused`. Answers are read up to 4 MiB, redirects are not
+  followed, a call has 20 seconds, and no answer text ever reaches an error
+  or a log (`GetAccountList` lists every account's token). The address is
+  fixed: another is taken only in a test binary (the tests run a TLS
+  stand-in of the Web API), and nothing in `esm.json` sets one.
+- **An official instance.** `POST /api/v1/instances` with
+  `"official": true` (`esm create ... --official`) needs the key and
+  `steam_app_id` (409 `steam_api_key_not_set`, `steam_app_id_not_set`,
+  checked before anything is made). ESM makes the instance as any other,
+  then, holding its life-cycle lock, has Steam make the account, writes
+  `instances/<name>/steam-account.json` (the Steam id, when it was made) and
+  stores the login token as the instance's `steam_login_token`, a change of
+  secrets (so the instance starts at revision 2). When Steam does not make
+  the account, the new instance is removed again. When the account is made
+  but cannot be stored, ESM deletes it with Steam and removes the instance
+  (422 `steam_account_not_stored`); when Steam does not delete it either,
+  the error names its Steam id, to delete by hand: it is never left
+  behind unsaid. The instance shows `steam_account` (`steam_id`,
+  `created_at`, `token_reset_at`) and its status `steam_id` and
+  `steam_login_token_set`, never the token.
+- **The token later.** `POST /api/v1/instances/{name}/steam-token`
+  (`esm steam-token <name> create|replace`) makes an account for an
+  instance without one, or has Steam replace the token of the one it has
+  (the old token stops working at once); the new token reaches the server
+  at its next start. `DELETE` (`esm steam-token <name> delete`) has Steam
+  delete the account, then removes its record and clears the token; when
+  Steam does not delete it nothing is changed, so it can be tried again. A
+  token set by hand, with no account ESM made, is only cleared by `DELETE`,
+  and replaced by a new account's token by `POST`. The site role may do
+  both, on purpose: the website runs the servers and decides their tokens,
+  so a token an admin set by hand is not protected from it.
+- **Deleting an instance** with an account has Steam delete the account
+  first. When that fails (Steam down, no key any more), the instance is
+  still deleted, and the answer's `steam_account` says the account was not
+  deleted, its Steam id and why; the audit log gets an entry of its own
+  (`instance.steam_account.delete`, not ok, with the Steam id), and the
+  service log a warning. `esm delete` prints it as a WARNING. When the
+  record of the account (`steam-account.json`) cannot be read, the delete
+  still goes on; the answer says an account may be left in Steam without
+  knowing which (`steam_id` ""), and names the memo to look for.
+- **A delete races nothing.** Every call that changes an instance takes its
+  life-cycle lock and then checks that the instance is still the one its
+  name lists: a start, stop, restart, update, backup, restore, change,
+  secrets or token call that waited behind a delete (which holds the lock
+  while Steam answers, up to 20 seconds) gets 404 and does nothing, so no
+  server is launched for a deleted instance and its folder does not come
+  back.
+- **An older ESM orphans the accounts.** A release from before official
+  instances, put back by the [rollback of a self-update](#trust) or by
+  hand, knows nothing of `steam-account.json`: it deletes an official
+  instance without asking Steam to delete its account, and says nothing.
+  The account and its token are left in Steam (look for the memo
+  `esm:<instance>` in the game server account list); while such a release
+  runs, delete official instances with the newer one, or by hand on both
+  sides.
+- **What stays open.** The POSTs above against the real Web API, and that
+  a server given the token logs on with it (see
+  [The real server](#the-real-server)), are UNCONFIRMED. See also
+  [Known limits](#known-limits): no reconciliation with Steam, no limit on
+  how many accounts are made.
 
 ### On the command line (compatibility mode)
 
@@ -1291,7 +1404,12 @@ service unit runs, because the new binary may not run at all:
 
 What this does not do: the pending file is written by the ESM that runs
 the update, so the update to the first release that has all this is not
-protected (the ESM it starts from writes none), and the next one is. A new
+protected (the ESM it starts from writes none), and the next one is. An
+ESM put back that is older than [official
+instances](#official-instances-and-steam-game-server-accounts) deletes an
+official instance without deleting its Steam game server account, and
+says nothing of it: the account stays in Steam until it is deleted by
+hand. A new
 ESM that stays up 30 seconds and then fails is not rolled back, and
 restarting the service three times within 30 seconds of an update counts
 like three failed starts. Files the new ESM changed (`esm.json`, with a
@@ -1642,6 +1760,14 @@ The code is `internal/jobs`; `internal/api/jobs.go` is the API's side of it.
   puts the newest release in place and ends the service for its service
   manager to start again (refused with 409 `no_service_manager` when
   nothing would, unless `exit_anyway` is set; see [Trust](#trust)).
+- Official servers: `GET`, `PUT` and `DELETE /api/v1/steam-api-key` (admin)
+  read whether the box's Steam Web API key is set, set it (checked with
+  Steam) and clear it, never showing it; `POST /api/v1/instances` with
+  `"official": true`, and `POST` and `DELETE
+  /api/v1/instances/{name}/steam-token` (admin or
+  [site](#the-site-role)), make, replace and delete an instance's Steam game
+  server account and login token (see [Official
+  instances](#official-instances-and-steam-game-server-accounts)).
 
 - Jobs: `POST` with `?async=true` on `/instances/{name}/update`, `/backup`
   and `/restore`, `/builds` and `/box/self-update` starts a job and answers
@@ -1799,9 +1925,10 @@ See [openapi.yaml](openapi.yaml) for every endpoint.
   instances that pass their passwords on the command line; `operator` sees
   those too and also starts, stops, restarts, updates, backs up, restores
   and downloads backups; `admin` does everything else (install builds,
-  create, change, delete, secrets, tokens, pruning). A fourth role, `site`,
-  is for the token of a website's admin panel and stands beside that ladder
-  (see [The site role](#the-site-role)). Tokens are never accepted in URLs.
+  create, change, delete, secrets, tokens, the Steam Web API key, pruning). A
+  fourth role, `site`, is for the token of a website's admin panel and
+  stands beside that ladder (see [The site role](#the-site-role)). Tokens
+  are never accepted in URLs.
 - **Page headers.** Every reply ESM writes, of the page and of the API,
   errors and the router's own redirects included, carries a strict
   Content-Security-Policy (no inline scripts or styles, nothing from other
@@ -1923,10 +2050,15 @@ the box.
   role may, among them looking for a newer ESM release with
   `POST /api/v1/box/release-check`; start, stop, restart, update an
   instance to an installed build, back up, restore, download a backup,
-  logs, events, jobs) and four calls more: `PATCH /api/v1/instances/{name}`
-  with the fields of a panel only (below), `POST /api/v1/builds` with a
-  Steam source only, `POST /api/v1/builds/prune` and
-  `POST /api/v1/box/self-update` without `exit_anyway`.
+  logs, events, jobs) and these calls more: `PATCH /api/v1/instances/{name}`
+  with the fields of a panel only (below); `POST /api/v1/instances` with
+  the same fields, the name, the build and `official` only;
+  `DELETE /api/v1/instances/{name}` without `purge_backups`;
+  `PUT /api/v1/instances/{name}/secrets` with the two passwords only;
+  `POST` and `DELETE /api/v1/instances/{name}/steam-token` (see
+  [Official instances](#official-instances-and-steam-game-server-accounts));
+  `POST /api/v1/builds` with a Steam source only, `POST /api/v1/builds/prune`
+  and `POST /api/v1/box/self-update` without `exit_anyway`.
 - **Jobs.** It looks at them like every role. `DELETE /api/v1/jobs/{id}` is an
   operator call, so it passes the route's role check; the call then asks for
   the role that starts the job, and the site role starts an install from a
@@ -1934,10 +2066,22 @@ the box.
   `not_cancellable` of an update, which it starts but cannot cancel; see
   [Jobs](#jobs)).
 - **What it may not (403).** Tokens (list, make, revoke), logins, the audit
-  log and its events, creating and deleting instances, secrets (passwords
-  and tokens of a server), a Steam password, deleting a build, the health
-  check, and the call that only the unix socket answers. Three of the four
-  are open in part: `PATCH` (next bullet), `POST /api/v1/builds` with a folder, an archive or an
+  log and its events, the Steam Web API key (`/api/v1/steam-api-key`, even
+  whether one is set), a Steam password, deleting a build, the health
+  check, and the call that only the unix socket answers. Most of the calls
+  above are open in part. Creating an instance takes the fields of a panel,
+  `name`, `build` and `official` only (403 `forbidden` for any other key,
+  the same two checks as for a change, below): so a server the site makes
+  has no `extra_args`, `limits`, `secret_delivery`, `ports` (they are
+  picked) or `bind_ip` (it binds every address, the default). Deleting one
+  with `purge_backups: true` is 403 `purge_backups_admin_only`: the backups
+  stay the admin's to remove. Setting secrets takes `server_password` and
+  `admin_password` only: the announcements, problem report and Steam login
+  tokens are 403 `secret_admin_only` (a key, a null too, checked twice like
+  the fields of a change; a test classifies every field of the request), and
+  a panel gets an instance a Steam login token with `steam-token` instead,
+  from an account ESM makes (which replaces a token an admin set by hand,
+  on purpose). `PATCH` (next bullet), `POST /api/v1/builds` with a folder, an archive or an
   https address, which is a program that runs with ESM's own rights (see
   [Builds](#builds)), is refused: only a source `steam:<name>` goes on, and
   that one names a source the admin put in `esm.json`; the check reads the
@@ -1945,7 +2089,8 @@ the box.
   for a folder or an address passes it. And `POST /api/v1/box/self-update`
   with `exit_anyway` true is refused, so that ESM never stays down because
   of the site: the check is on the request that the update then runs with.
-  Each refusal is an audit entry (`instance.change`, `build.install`,
+  Each refusal is an audit entry (`instance.create`, `instance.change`,
+  `instance.delete`, `instance.secrets`, `build.install`,
   `box.self_update`) like any refused call.
 - **What it may change of a server.** `PATCH /api/v1/instances/{name}` takes
   these fields from it: `display_name`, `max_players`, `listed`, `rules`,
@@ -1974,12 +2119,13 @@ the box.
   the body run first, so a field the site role may not change is 403
   whatever `If-Match` says: the revision it names, an old one, `*`, a
   malformed one, or none, with the same answer each time. Only after that is
-  the header's form checked (400) and the revision compared (412). Secrets
-  stay the admin's, with `If-Match` or without.
+  the header's form checked (400) and the revision compared (412). The same
+  holds for `PUT .../secrets`: a token in the body is 403 whatever
+  `If-Match` says.
 - **Beside the ladder.** `site` is not a step between `operator` and
   `admin`. `auth.Role.Allows` says that it includes `read`, `operator` and
   itself and nothing more (`admin` includes it), so a route that needs
-  `admin` stays closed to it; the four calls above are opened by name in
+  `admin` stays closed to it; the calls above are opened by name in
   the route table (`rs` in `internal/api/api.go`, `Route.Site` in
   `api.Routes()`), and a new route is closed to it unless it needs no more
   than `operator`. A test calls every route with a site token and lists
@@ -2195,10 +2341,14 @@ list | status [name]
 create <name> [--build V] [--channel C] [--map M] [--world W] [--display-name N]
        [--cluster C] [--game-port P] [--query-port P] [--bind IP] [--max-players N]
        [--set Key=Value ...] [--arg -X=Y ...] [--secret-delivery file|command_line]
+       [--official]
+delete <name> [--purge-backups]
 start | stop | restart <name>
 secret <name> server-password|admin-password|announcements-token|problem-report-token|
        steam-login-token [--clear]
        (the value on standard input)
+steam-token <name> create|replace|delete
+steam-api-key set|clear|status   (set: the key on standard input)
 game-settings [--group access|world|chat|reports]
 logs <name> [-n N] [-f] [--console]
 build install <folder|archive|https-url|steam:<source>> [--sha256 HEX] | build list | build prune
@@ -2239,9 +2389,12 @@ adds the service's own view when a service answers. It checks free ports by
 binding each one for a moment on all interfaces, or with `--bind IP` on
 that address only (the tests use 127.0.0.1).
 
-Passwords are set through the API (`PUT /api/v1/instances/{name}/secrets`).
-The command line has no verb for them yet: a password given as an argument
-would end up in the shell history and in the process list.
+Passwords and tokens are set through the API
+(`PUT /api/v1/instances/{name}/secrets`); `esm secret` reads the value from
+standard input, never from an argument, which would end up in the shell
+history and in the process list. So does `esm steam-api-key set`.
+`esm delete` refuses a running instance (409) and prints a WARNING with the
+Steam id when the instance's Steam game server account was not deleted.
 
 `serve` logs JSON to stderr. On SIGINT or SIGTERM it stops accepting
 requests, ends event streams, stops watching and scheduling, flushes the
@@ -2337,11 +2490,18 @@ are marked CONFIRMED or UNCONFIRMED. A first real server ran on a Linux host
   the secrets file, or `-SteamLoginToken=`) logs on to Steam with it
   instead of anonymously, and keeps the same server id from start to
   start. No real server has run with one yet.
-- The secrets file: the real server does not read one yet, so the switch
-  that names it and the format of the file are ESM's proposal for the game
-  side. Until the game has it, an instance whose server needs a password
-  must use `secret_delivery: command_line`, which is unsafe on a shared box
-  (see [Passwords](#passwords)).
+- The secrets file on a real host. The game reads it (game source, EchoesOfDurinn#571:
+  `-SecretsFile=` and the members of [In a file](#in-a-file-the-default));
+  no real server has yet been seen taking its passwords and tokens from it.
+- `-ClusterId=<cluster>`: ESM passes an instance's cluster this way (not
+  passed without one). The game's reader of it (EchoesOfDurinn#649) is not
+  released yet; a server without it reads it as a switch it does not
+  know. A cluster set or changed follows the rules for values on the
+  command line, and the switch is ESM's own (a rule or extra argument may
+  not name it).
+- Steam's Web API (`IGameServersService`) as ESM calls it: no test has
+  called the real one (see
+  [Official instances](#official-instances-and-steam-game-server-accounts)).
 - The exact place of the save line's words in their line, and the log
   categories of the lines ESM reads.
 - The status file (the real server writes none; ESM relies on the log
@@ -2374,6 +2534,18 @@ fake, and nowhere else.
   release).
 
 ## Known limits
+
+- **No reconciliation with Steam.** ESM checks the Steam Web API key with
+  `GetAccountList` but does not compare that list with its instances: an
+  account deleted or reset in Steam by hand, one left by an older ESM (see
+  [Official instances](#official-instances-and-steam-game-server-accounts)),
+  or one whose `CreateAccount` answer was lost (a timeout after Steam made
+  it) is not found by ESM. Look for the memos `esm:<instance>` in Steam's
+  game server account list.
+- **No limit on making accounts.** Nothing bounds how many official
+  instances or new accounts a caller (the site role among them) makes, or
+  how fast; Steam has its own limit of game server accounts per owner, and
+  ESM reports its refusal as `steam_failed`.
 
 - **Jobs are lost when ESM ends.** They are kept in memory only (see
   [Jobs](#jobs)): after a restart of ESM, a panel that was following a job

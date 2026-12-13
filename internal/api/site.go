@@ -84,10 +84,12 @@ func (c *call) adminOnlyIf(asked bool, msg string) error {
 // look after a server. It is an allow list, so a field added to the change
 // request later is refused to the site role until it is put here (a test
 // fails until every field of the request is classified). The fields that
-// reach the server's command line or its host (extra_args, limits,
+// shape the server's command line or its host (extra_args, limits,
 // bind_ip, ports, secret_delivery) and the build (changed by an update)
-// are not on it. Names are the JSON keys exactly as written; admins are
-// not limited by it.
+// are not on it. Some on it reach the command line as values (the display
+// name, world, map, rules and the cluster, as -ClusterId): each is checked
+// by the rules for values on the command line, for every caller. Names are
+// the JSON keys exactly as written; admins are not limited by it.
 var sitePatchFields = map[string]bool{
 	"display_name":     true,
 	"max_players":      true,
@@ -116,6 +118,64 @@ var sitePatchFields = map[string]bool{
 // not let through. The body is left to be read again. An admin is not
 // limited.
 func (c *call) limitPatch(r *http.Request) error {
+	return c.limitKeys(r, "a change", func(k string) bool { return sitePatchFields[k] }, refusePatch)
+}
+
+// limitPatched is the second check: it looks at the request that decode
+// made of the body, the one that is applied, and refuses with 403 a field of
+// it that is set and not on sitePatchFields. Whatever the first check read
+// of the body, nothing the site role may not change gets through.
+func (c *call) limitPatched(req *instances.PatchRequest) error {
+	return c.limitFields(req, func(k string) bool { return sitePatchFields[k] }, refusePatch)
+}
+
+// siteMayCreate says whether the site role may send the key k when it
+// creates an instance (POST /instances): the name, the build, official, and
+// what it may change afterwards (sitePatchFields). The same two checks as
+// for a change keep it to that (limitCreate, limitCreated), so what the
+// site role may not change it cannot set at creation either.
+func siteMayCreate(k string) bool {
+	return k == "name" || k == "build" || k == "official" || sitePatchFields[k]
+}
+
+// limitCreate is limitPatch for a create call.
+func (c *call) limitCreate(r *http.Request) error {
+	return c.limitKeys(r, "a new instance", siteMayCreate, refuseCreate)
+}
+
+// limitCreated is limitPatched for a create call.
+func (c *call) limitCreated(req *instances.CreateRequest) error {
+	return c.limitFields(req, siteMayCreate, refuseCreate)
+}
+
+// siteSecretFields are the secrets the site role may set (PUT
+// /instances/{name}/secrets): the join and admin passwords. The tokens,
+// the Steam login token among them, are an admin's; a site panel gets an
+// instance a Steam login token with POST /instances/{name}/steam-token.
+// Like sitePatchFields it is an allow list, kept by the same two checks.
+var siteSecretFields = map[string]bool{
+	"server_password": true,
+	"admin_password":  true,
+}
+
+// CodeSecretAdminOnly is the code of the refusal of a secret the site role
+// may not set.
+const CodeSecretAdminOnly = "secret_admin_only"
+
+// limitSecrets is limitPatch for a secrets call.
+func (c *call) limitSecrets(r *http.Request) error {
+	return c.limitKeys(r, "a change of secrets", func(k string) bool { return siteSecretFields[k] }, refuseSecrets)
+}
+
+// limitSecretsSet is limitPatched for a secrets call.
+func (c *call) limitSecretsSet(req *instances.SecretsRequest) error {
+	return c.limitFields(req, func(k string) bool { return siteSecretFields[k] }, refuseSecrets)
+}
+
+// limitKeys refuses, for a caller who is not an admin, a body with a key
+// that allowed does not take (see limitPatch). what names the body in the
+// error of one that is not exactly one JSON object.
+func (c *call) limitKeys(r *http.Request, what string, allowed func(string) bool, refuse func([]string) error) error {
 	if c.role.Allows(auth.RoleAdmin) {
 		return nil
 	}
@@ -126,32 +186,31 @@ func (c *call) limitPatch(r *http.Request) error {
 	r.Body = io.NopCloser(bytes.NewReader(b))
 	var keys map[string]json.RawMessage
 	if decodeJSON(b, &keys) != nil {
-		return fault.BadRequestf("invalid JSON body: a change is exactly one JSON object")
+		return fault.BadRequestf("invalid JSON body: %s is exactly one JSON object", what)
 	}
 	var no []string
 	for k := range keys {
-		if !sitePatchFields[k] {
+		if !allowed(k) {
 			no = append(no, k)
 		}
 	}
-	return refusePatch(no)
+	return refuse(no)
 }
 
-// limitPatched is the second check: it looks at the request that decode
-// made of the body, the one that is applied, and refuses with 403 a field of
-// it that is set and not on sitePatchFields. Whatever the first check read
-// of the body, nothing the site role may not change gets through.
-func (c *call) limitPatched(req *instances.PatchRequest) error {
+// limitFields refuses, for a caller who is not an admin, a field of the
+// decoded request req (a pointer to a struct) that is set and that allowed
+// does not take (see limitPatched).
+func (c *call) limitFields(req any, allowed func(string) bool, refuse func([]string) error) error {
 	if c.role.Allows(auth.RoleAdmin) {
 		return nil
 	}
 	var no []string
 	for _, f := range setFields(reflect.ValueOf(req).Elem()) {
-		if !sitePatchFields[f] {
+		if !allowed(f) {
 			no = append(no, f)
 		}
 	}
-	return refusePatch(no)
+	return refuse(no)
 }
 
 // setFields lists the JSON names of the fields of the struct v, those of an
@@ -184,6 +243,33 @@ func refusePatch(no []string) error {
 	if len(no) == 0 {
 		return nil
 	}
+	return errStatus(http.StatusForbidden, "forbidden",
+		"the site role may not change %s; it may change %s", listed(no), strings.Join(sortedKeys(sitePatchFields), ", "))
+}
+
+// refuseCreate is refusePatch for a create call.
+func refuseCreate(no []string) error {
+	if len(no) == 0 {
+		return nil
+	}
+	return errStatus(http.StatusForbidden, "forbidden",
+		"the site role may not set %s when it creates an instance; it may set name, build, official, %s", listed(no),
+		strings.Join(sortedKeys(sitePatchFields), ", "))
+}
+
+// refuseSecrets is refusePatch for a secrets call.
+func refuseSecrets(no []string) error {
+	if len(no) == 0 {
+		return nil
+	}
+	return errStatus(http.StatusForbidden, CodeSecretAdminOnly,
+		"the site role may not set %s; it may set %s (an official instance gets its Steam login token with POST /api/v1/instances/{name}/steam-token)",
+		listed(no), strings.Join(sortedKeys(siteSecretFields), ", "))
+}
+
+// listed names the fields no, sorted: at most five, each cut short.
+func listed(no []string) string {
+	no = slices.Clone(no)
 	slices.Sort(no)
 	const most = 5
 	if len(no) > most {
@@ -192,14 +278,21 @@ func refusePatch(no []string) error {
 	for i, k := range no {
 		no[i] = shorten(k, 40)
 	}
-	may := make([]string, 0, len(sitePatchFields))
-	for k := range sitePatchFields {
-		may = append(may, k)
-	}
-	slices.Sort(may)
-	return errStatus(http.StatusForbidden, "forbidden",
-		"the site role may not change %s; it may change %s", strings.Join(no, ", "), strings.Join(may, ", "))
+	return strings.Join(no, ", ")
 }
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// CodePurgeBackupsAdminOnly is the code of the refusal of a delete call of
+// the site role that asks to remove the instance's backups as well.
+const CodePurgeBackupsAdminOnly = "purge_backups_admin_only"
 
 // shorten cuts s to at most n characters, and marks the cut.
 func shorten(s string, n int) string {

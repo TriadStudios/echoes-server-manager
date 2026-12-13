@@ -38,6 +38,9 @@ type rig struct {
 	bus *events.Bus
 	src string
 	log *syncBuffer // everything the managers of this rig log
+	// steam makes the Steam game server accounts of official instances
+	// (nil: none).
+	steam SteamAccounts
 }
 
 // syncBuffer is a bytes.Buffer safe for concurrent use.
@@ -59,6 +62,13 @@ func (s *syncBuffer) String() string {
 }
 
 func newRig(t *testing.T, tune func(*config.Config)) *rig {
+	t.Helper()
+	return newRigWith(t, tune, nil)
+}
+
+// newRigWith is newRig whose manager makes Steam game server accounts with
+// steam (made from the rig's store and config).
+func newRigWith(t *testing.T, tune func(*config.Config), steam func(*store.Store, *config.Config) SteamAccounts) *rig {
 	t.Helper()
 	root, err := os.MkdirTemp("", "esmi")
 	if err != nil {
@@ -88,6 +98,9 @@ func newRig(t *testing.T, tune func(*config.Config)) *rig {
 	src := t.TempDir()
 	b := builds.New(st, builds.Options{Bus: bus, ImportDir: src})
 	r := &rig{t: t, st: st, cfg: cfg, b: b, bus: bus, src: src, log: &syncBuffer{}}
+	if steam != nil {
+		r.steam = steam(st, cfg)
+	}
 	// Every server that reaches running listens on loopback only.
 	running := bus.Subscribe(events.Filter{Types: []string{events.TypeState}}, 4096)
 	watched := make(chan struct{})
@@ -133,7 +146,7 @@ func (r *rig) newManager(sup supervisor.Supervisor) *Manager {
 	r.t.Helper()
 	m, err := New(Options{Store: r.st, Config: r.cfg, Supervisor: sup, Builds: r.b, Bus: r.bus,
 		Logger:        slog.New(slog.NewJSONHandler(r.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		WatchInterval: 50 * time.Millisecond, SchedulerInterval: time.Hour})
+		WatchInterval: 50 * time.Millisecond, SchedulerInterval: time.Hour, SteamAccounts: r.steam})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -247,7 +260,7 @@ func TestLifecycleCrashAndGiveUp(t *testing.T) {
 	if _, err := r.m.Start(ctx, "alpha", false); fault.CodeOf(err) != "already_running" {
 		t.Fatalf("second start: %v", err)
 	}
-	if err := r.m.Delete(ctx, "alpha", false); fault.CodeOf(err) != "instance_running" {
+	if _, err := r.m.Delete(ctx, "alpha", false); fault.CodeOf(err) != "instance_running" {
 		t.Fatalf("delete while running: %v", err)
 	}
 	pid := st.PID
@@ -298,7 +311,7 @@ func TestLifecycleCrashAndGiveUp(t *testing.T) {
 	if _, err := r.m.Stop(ctx, "alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.Delete(ctx, "alpha", true); err != nil {
+	if _, err := r.m.Delete(ctx, "alpha", true); err != nil {
 		t.Fatal(err)
 	}
 	if r.st.Exists(instDir("alpha")) {

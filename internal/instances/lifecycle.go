@@ -242,7 +242,7 @@ func (m *Manager) launchOf(cfg Instance, sec Secrets, mapName string) (gameserve
 		Map: mapName, GamePort: cfg.Ports.Game, QueryPort: cfg.Ports.Query,
 		MaxPlayers: cfg.MaxPlayers, ServerName: name, WorldName: cfg.World, Listed: cfg.Listed, Rules: cfg.Rules,
 		UserDir: abs[0], LogFile: abs[1], Delivery: cfg.SecretDelivery, SecretsFile: abs[2],
-		ExtraArgs: cfg.ExtraArgs,
+		ClusterID: cfg.Cluster, ExtraArgs: cfg.ExtraArgs,
 	}
 	if cfg.SecretDelivery == gameserver.DeliveryCommandLine {
 		l.Secrets = sec.forServer()
@@ -683,7 +683,9 @@ func (m *Manager) Start(ctx context.Context, name string, wait bool) (Status, er
 	if err != nil {
 		return Status{}, err
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return Status{}, err
+	}
 	in.mu.Lock()
 	if in.status.State.active() {
 		st := in.status.State
@@ -727,7 +729,9 @@ func (m *Manager) Stop(ctx context.Context, name string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return Status{}, err
+	}
 	defer in.op.Unlock()
 	err = m.stopLocked(context.WithoutCancel(ctx), in, "stopped")
 	return m.mustStatus(name), err
@@ -799,7 +803,9 @@ func (m *Manager) Restart(ctx context.Context, name, why string, wait bool) (Sta
 	if why == "" {
 		why = "restarted"
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return Status{}, err
+	}
 	if err := m.stopLocked(context.WithoutCancel(ctx), in, "stopped for a restart"); err != nil {
 		in.op.Unlock()
 		return m.mustStatus(name), err

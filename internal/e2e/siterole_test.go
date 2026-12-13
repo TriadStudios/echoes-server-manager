@@ -79,16 +79,21 @@ var siteCases = map[string]siteCase{
 	"POST /api/v1/box/self-update":                       {allowed: true, body: api.SelfUpdateRequest{}, status: 422, code: "update_failed"}, // no release is looked up in tests
 	"GET /api/v1/steam":                                  answers(200, ""),
 	"PUT /api/v1/steam/{name}/password":                  refused(),
+	"GET /api/v1/steam-api-key":                          refused(),
+	"PUT /api/v1/steam-api-key":                          {body: api.SteamAPIKeyRequest{Key: "SITEKEY0123456789"}, status: 403, code: "forbidden"},
+	"DELETE /api/v1/steam-api-key":                       refused(),
 	"GET /api/v1/builds":                                 answers(200, ""),
 	"POST /api/v1/builds":                                {allowed: true, body: api.InstallRequest{Source: "steam:ghost"}, status: 422, code: "no_source"},
 	"DELETE /api/v1/builds/{version}":                    refused(),
 	"POST /api/v1/builds/prune":                          answers(200, ""),
 	"GET /api/v1/instances":                              answers(200, ""),
-	"POST /api/v1/instances":                             refused(),
+	"POST /api/v1/instances":                             {allowed: true, body: map[string]any{"name": "ghost", "build": "9.9"}, status: 422, code: "no_build"},
 	"GET /api/v1/instances/{name}":                       answers(404, "not_found"),
 	"PATCH /api/v1/instances/{name}":                     {allowed: true, body: map[string]any{"display_name": "x"}, status: 404, code: "not_found"},
-	"DELETE /api/v1/instances/{name}":                    refused(),
-	"PUT /api/v1/instances/{name}/secrets":               refused(),
+	"DELETE /api/v1/instances/{name}":                    answers(404, "not_found"),
+	"PUT /api/v1/instances/{name}/secrets":               {allowed: true, body: map[string]any{"admin_password": "a long password 1"}, status: 404, code: "not_found"},
+	"POST /api/v1/instances/{name}/steam-token":          {allowed: true, body: api.SteamTokenRequest{Mode: "create"}, status: 404, code: "not_found"},
+	"DELETE /api/v1/instances/{name}/steam-token":        answers(404, "not_found"),
 	"POST /api/v1/instances/{name}/start":                answers(404, "not_found"),
 	"POST /api/v1/instances/{name}/stop":                 answers(404, "not_found"),
 	"POST /api/v1/instances/{name}/restart":              answers(404, "not_found"),
@@ -130,9 +135,11 @@ func routePath(path string) string {
 
 // For every route there is, a site token gets exactly the answer a site
 // token should: the operator's calls (the jobs, which it reads and, of an
-// install from a Steam source, cancels, among them) and the four more that
-// are open to it (changing an instance's settings, installing from a Steam
-// source, pruning builds and updating ESM), and 403 on everything else. The
+// install from a Steam source, cancels, among them) and the ones more that
+// are open to it (creating, changing and deleting an instance, setting its
+// passwords, giving it a Steam login token of its own and deleting that,
+// installing from a Steam source, pruning builds and updating ESM), and 403
+// on everything else (the Steam Web API key among it). The
 // table has a line for every route; a new route has to be put in it, which
 // is the moment to decide what the site role does there. The operator and
 // read tokens meet exactly the roles of the routes, as before.
@@ -292,16 +299,52 @@ func TestSiteTokenRunsAServer(t *testing.T) {
 		}
 	}
 
+	// What it may now: make a server, set its passwords, and delete it
+	// (its backups stay). A server the site role makes binds all interfaces
+	// (bind_ip is not among the fields it may send), which a test binary
+	// may not: so here its create is seen to get through the role check and
+	// its limits up to the build, and the admin makes beta.
+	if st, code := h.callAs(site, "jane", "POST", "/api/v1/instances", map[string]any{"name": "beta", "display_name": "Beta", "build": "9.9",
+		"rules": fastRules(nil)}); st != http.StatusUnprocessableEntity || code != "no_build" {
+		t.Fatalf("create: %d %q", st, code)
+	}
+	h.create("beta", "1.1", nil)
+	var sr api.SecretsResult
+	if st := as("jane", "PUT", "/api/v1/instances/beta/secrets", map[string]any{"server_password": "a password 1", "admin_password": "a password 2"},
+		&sr); st != http.StatusOK || !sr.Secrets.ServerPasswordSet || !sr.Secrets.AdminPasswordSet {
+		t.Fatalf("secrets: %d %+v", st, sr)
+	}
+	var del api.Deleted
+	if st := as("jane", "DELETE", "/api/v1/instances/beta", struct{}{}, &del); st != http.StatusOK || del.Deleted != "beta" || del.SteamAccount != nil {
+		t.Fatalf("delete: %d %+v", st, del)
+	}
+
 	// What it may not: the world is still as it was.
-	for _, c := range []struct{ method, path string }{
-		{"DELETE", "/api/v1/instances/alpha"},
-		{"DELETE", "/api/v1/builds/1.1"},
-		{"POST", "/api/v1/instances"},
-		{"PUT", "/api/v1/instances/alpha/secrets"},
+	for _, c := range []struct {
+		method, path string
+		body         any
+		code         string
+	}{
+		{"DELETE", "/api/v1/instances/alpha", map[string]any{"purge_backups": true}, "purge_backups_admin_only"},
+		{"DELETE", "/api/v1/builds/1.1", nil, "forbidden"},
+		{"POST", "/api/v1/instances", map[string]any{"name": "gamma", "extra_args": []string{"-X=1"}}, "forbidden"},
+		{"POST", "/api/v1/instances", map[string]any{"name": "gamma", "secret_delivery": "command_line"}, "forbidden"},
+		{"PUT", "/api/v1/instances/alpha/secrets", map[string]any{"steam_login_token": "ABCDEFGH12345678"}, "secret_admin_only"},
+		{"PUT", "/api/v1/instances/alpha/secrets", map[string]any{"server_password": "a password 1", "announcements_token": "ABCDEFGH12345678"},
+			"secret_admin_only"},
+		{"PUT", "/api/v1/steam-api-key", map[string]any{"key": "SITEKEY0123456789"}, "forbidden"},
 	} {
-		if st := as("jane", c.method, c.path, map[string]any{"name": "beta", "server_password": "a password 1"}, nil); st != http.StatusForbidden {
-			t.Errorf("%s %s: %d", c.method, c.path, st)
+		if st, code := h.callAs(site, "jane", c.method, c.path, c.body); st != http.StatusForbidden || code != c.code {
+			t.Errorf("%s %s: %d %q, want 403 %q", c.method, c.path, st, code, c.code)
 		}
+	}
+	var alpha api.InstanceChange
+	h.must(http.StatusOK, "GET", "/api/v1/instances/alpha", nil, &alpha)
+	if alpha.Secrets.SteamLoginTokenSet || alpha.Secrets.ServerPasswordSet || alpha.Secrets.AnnouncementsTokenSet {
+		t.Fatalf("a refused secret was set: %+v", alpha.Secrets)
+	}
+	if _, err := os.Stat(filepath.Join(h.root, "backups", "alpha")); err != nil {
+		t.Fatalf("alpha's backups: %v", err)
 	}
 	var list api.InstanceList
 	h.must(http.StatusOK, "GET", "/api/v1/instances", nil, &list)
@@ -319,7 +362,7 @@ func TestSiteTokenRunsAServer(t *testing.T) {
 		}
 	}
 	for action, who := range map[string]string{"instance.change": "jane", "instance.start": "jane", "instance.backup": "jane", "instance.stop": "jane",
-		"instance.restore": "jane", "instance.update": "jane", "build.prune": "jane"} {
+		"instance.restore": "jane", "instance.update": "jane", "build.prune": "jane", "instance.secrets": "jane", "instance.delete": "jane"} {
 		if got[action] != who {
 			t.Errorf("audit: %s was for %q, want %q (%v)", action, got[action], who, got)
 		}

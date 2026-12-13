@@ -75,6 +75,9 @@ type Options struct {
 	SteamTarget func(source string) (version string, since time.Time, ok bool)
 	// Audit records automatic updates.
 	Audit *audit.Log
+	// SteamAccounts makes the Steam game server accounts of official
+	// instances (nil: none can be made).
+	SteamAccounts SteamAccounts
 }
 
 // View is an instance as the API shows it: settings, which secrets are set,
@@ -99,6 +102,10 @@ type View struct {
 	// details.
 	UpdateAvailable bool       `json:"update_available"`
 	Update          UpdateInfo `json:"update"`
+	// SteamAccount is the Steam game server account ESM made for the
+	// instance (an official instance), null when it has none. Its login
+	// token is the secret steam_login_token, never shown.
+	SteamAccount *SteamAccount `json:"steam_account"`
 }
 
 // LogLine is the data of a "log" event.
@@ -431,6 +438,21 @@ func (m *Manager) get(name string) (*rt, error) {
 	return nil, fault.NotFoundf("instance %q not found", name)
 }
 
+// lockLive takes the lifecycle lock of in (in.op) and checks that in is
+// still the instance its name lists. A call that got the instance before a
+// delete and waited for the lock behind it finds it gone (not found), and
+// so never starts, stops, backs up, changes or deletes what is no longer
+// there, nor a newer instance of the same name. On an error the lock is not
+// held.
+func (m *Manager) lockLive(in *rt) error {
+	in.op.Lock()
+	if m.lookup(in.name) != in {
+		in.op.Unlock()
+		return fault.NotFoundf("instance %q not found", in.name)
+	}
+	return nil
+}
+
 func (m *Manager) all() []*rt {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -500,6 +522,11 @@ func (m *Manager) view(in *rt) View {
 	v.UpdateAvailable = v.Update.Target != ""
 	sec, _ := m.readSecrets(in.name)
 	v.Secrets = sec.flags()
+	v.SteamAccount, _ = m.readSteamAccount(in.name)
+	v.Status.SteamLoginTokenSet = v.Secrets.SteamLoginTokenSet
+	if v.SteamAccount != nil {
+		v.Status.SteamID = v.SteamAccount.SteamID
+	}
 	v.UnsafeStoredSettings = v.Instance.storedUnsafe(sec)
 	v.Live = m.live(v, serverID)
 	v.Warnings = m.warnings(v, m.lineLength(v.Instance, sec) > gameserver.MaxLineLength)
@@ -579,27 +606,70 @@ func (m *Manager) Status(name string) (Status, error) {
 		return Status{}, err
 	}
 	in.mu.Lock()
-	defer in.mu.Unlock()
-	return in.status, nil
+	st := in.status
+	in.mu.Unlock()
+	// What the stored state never holds (see Status.SteamID): read now.
+	if sec, err := m.readSecrets(name); err == nil {
+		st.SteamLoginTokenSet = sec.SteamLoginToken != ""
+	}
+	if a, _ := m.readSteamAccount(name); a != nil {
+		st.SteamID = a.SteamID
+	}
+	return st, nil
 }
 
 // Create makes a new instance. It is stopped until started.
+//
+// An official instance (req.Official) also gets a Steam game server
+// account of its own, whose login token becomes its steam_login_token (see
+// makeOfficial). That needs a Steam Web API key and steam_app_id, which are
+// checked first; the instance is then made as any other, and the account
+// made for it with the instance's lifecycle lock held. When Steam does not
+// make the account, or it cannot be stored, the new instance is removed
+// again and Create fails.
 func (m *Manager) Create(req CreateRequest) (View, error) {
+	if req.Official {
+		if err := m.steamReady(); err != nil {
+			return View{}, err
+		}
+	}
+	r, err := m.create(req)
+	if err != nil {
+		return View{}, err
+	}
+	if req.Official {
+		defer r.op.Unlock()
+		if err := m.makeOfficial(r); err != nil {
+			m.removeLocal(r, "creation failed")
+			m.log.Warn("official instance not created: its Steam game server account could not be made", "instance", r.name, "err", err)
+			return View{}, err
+		}
+	}
+	v := m.view(r)
+	if v.OutputHidden() {
+		m.warnUnsafe(r.name)
+	}
+	return v, nil
+}
+
+// create makes the instance of req, holding m.mu. For an official instance
+// it returns with the new instance's lifecycle lock (op) held.
+func (m *Manager) create(req CreateRequest) (*rt, error) {
 	if !ValidName(req.Name) {
-		return View{}, invalid("name", "must match %s", nameRe)
+		return nil, invalid("name", "must match %s", nameRe)
 	}
 	// The name is in the folders ESM puts on the server command line.
 	if found, ok := gameserver.SearchedName(req.Name); ok {
-		return View{}, fault.New(fault.Invalid, "unsafe_argument",
+		return nil, fault.New(fault.Invalid, "unsafe_argument",
 			"name: an instance name may not hold %q: the server's engine searches its whole command line for that as plain text, and the instance's folders are on that line", found)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return View{}, ErrClosed
+		return nil, ErrClosed
 	}
 	if _, ok := m.insts[req.Name]; ok || m.st.Exists(instDir(req.Name)) {
-		return View{}, fault.New(fault.Conflict, "instance_exists", "instance %s already exists", req.Name)
+		return nil, fault.New(fault.Conflict, "instance_exists", "instance %s already exists", req.Name)
 	}
 	channel := builds.ChannelLive
 	if req.Channel != nil {
@@ -609,27 +679,27 @@ func (m *Manager) Create(req CreateRequest) (View, error) {
 	if req.Build == "" {
 		list, err := m.builds.List()
 		if err != nil {
-			return View{}, err
+			return nil, err
 		}
 		i := slices.IndexFunc(list, func(b builds.Build) bool { return b.Channel == channel })
 		if i < 0 {
-			return View{}, fault.New(fault.Invalid, "no_build", "no %s build is installed; install one first", channel)
+			return nil, fault.New(fault.Invalid, "no_build", "no %s build is installed; install one first", channel)
 		}
 		b = list[i]
 	} else {
 		var err error
 		if b, err = m.builds.Get(req.Build); err != nil {
 			if fault.Is(err, fault.NotFound) {
-				return View{}, fault.New(fault.Invalid, "no_build", "build %s is not installed", req.Build)
+				return nil, fault.New(fault.Invalid, "no_build", "build %s is not installed", req.Build)
 			}
-			return View{}, err
+			return nil, err
 		}
 		if req.Channel == nil {
 			channel = b.Channel
 		}
 	}
 	if b.Channel != channel {
-		return View{}, invalid("channel", "build %s is a %s build; the instance channel must match", b.Version, b.Channel)
+		return nil, invalid("channel", "build %s is a %s build; the instance channel must match", b.Version, b.Channel)
 	}
 	now := m.now()
 	in := Instance{
@@ -641,41 +711,43 @@ func (m *Manager) Create(req CreateRequest) (View, error) {
 	in.normalize()
 	req.Settings.apply(&in)
 	if err := in.Validate(); err != nil {
-		return View{}, err
+		return nil, err
 	}
 	if err := in.checkChanges(nil, now); err != nil {
-		return View{}, err
+		return nil, err
 	}
 	ports, err := m.allocPortsLocked(in.BindIP, in.Ports, "", nil)
 	if err != nil {
-		return View{}, err
+		return nil, err
 	}
 	in.Ports = ports
 	if err := m.checkLine(nil, Secrets{}, in, Secrets{}); err != nil {
-		return View{}, err
+		return nil, err
 	}
 	for _, d := range []string{dataDir(in.Name), instDir(in.Name) + "/run"} {
 		if err := m.st.MkdirAll(d, 0o700); err != nil {
-			return View{}, err
+			return nil, err
 		}
 	}
 	if err := m.st.WriteJSON(instFile(in.Name), in, 0o600); err != nil {
 		m.st.RemoveAll(instDir(in.Name))
-		return View{}, err
+		return nil, err
 	}
 	// A revision file is made by the first change: none is revision 1.
 	r := &rt{name: in.Name, cfg: in, revision: 1}
 	r.setFilterLocked()
 	r.status = Status{Name: in.Name, Build: in.Build}
+	if req.Official {
+		// Nobody else can hold the lock of an instance not yet listed.
+		r.op.Lock()
+	}
 	m.insts[in.Name] = r
 	r.mu.Lock()
 	m.setLocked(r, Stopped, "created")
 	r.mu.Unlock()
-	m.log.Info("instance created", "instance", in.Name, "build", in.Build, "game_port", ports.Game, "query_port", ports.Query)
-	if in.OutputHidden() {
-		m.warnUnsafe(in.Name)
-	}
-	return m.view(r), nil
+	m.log.Info("instance created", "instance", in.Name, "build", in.Build, "game_port", ports.Game, "query_port", ports.Query,
+		"official", req.Official)
+	return r, nil
 }
 
 // warnUnsafe writes the warning about an instance that passes its
@@ -720,7 +792,9 @@ func (m *Manager) PatchIf(name string, req PatchRequest, cond Condition) (v View
 	if req.Build != nil {
 		return View{}, false, invalid("build", "is changed with an update, not here")
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return View{}, false, err
+	}
 	defer in.op.Unlock()
 	in.mu.Lock()
 	old := in.cfg.clone()
@@ -829,21 +903,60 @@ func (m *Manager) PatchIf(name string, req PatchRequest, cond Condition) (v View
 
 // Delete removes a stopped instance. Its backups are kept unless
 // purgeBackups is set.
-func (m *Manager) Delete(ctx context.Context, name string, purgeBackups bool) (err error) {
+//
+// The Steam game server account ESM made for the instance, if any, is
+// deleted first (see SteamToken). When that fails, the instance is still
+// deleted here, and the result says that the account was not deleted and
+// which it is, so that it is never left behind unsaid.
+func (m *Manager) Delete(ctx context.Context, name string, purgeBackups bool) (DeleteResult, error) {
 	in, err := m.get(name)
 	if err != nil {
-		return err
+		return DeleteResult{}, err
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return DeleteResult{}, err
+	}
 	defer in.op.Unlock()
 	in.mu.Lock()
 	state := in.status.State
 	in.mu.Unlock()
 	if pr, err := m.sup.Status(name); state.active() || (err == nil && pr.Running) {
-		return fault.New(fault.Conflict, "instance_running", "instance %s is running; stop it first", name)
+		return DeleteResult{}, fault.New(fault.Conflict, "instance_running", "instance %s is running; stop it first", name)
 	}
+	res := DeleteResult{Deleted: name}
+	switch acct, err := m.readSteamAccount(name); {
+	case err != nil:
+		// The record of its account cannot be read: the instance is still
+		// deleted, and the result says that an account may be left in Steam
+		// and that ESM does not know which.
+		m.log.Warn("the Steam game server account file of a deleted instance cannot be read; an account may be left in Steam",
+			"instance", name, "err", err)
+		res.SteamAccount = &SteamAccountDeletion{Error: "the record of its Steam game server account cannot be read, so it is not known " +
+			"which account it had: look for one with the memo esm:" + name + " in Steam's list of game server accounts"}
+	case acct != nil:
+		res.SteamAccount = m.deleteSteamAccount(context.WithoutCancel(ctx), name, acct.SteamID)
+	}
+	if err := m.removeLocal(in, "deleted"); err != nil {
+		return DeleteResult{}, err
+	}
+	if purgeBackups {
+		if err := m.st.RemoveAll(backupsDir + "/" + name); err != nil {
+			return DeleteResult{}, err
+		}
+	}
+	m.log.Info("instance deleted", "instance", name, "purge_backups", purgeBackups)
+	return res, nil
+}
+
+// removeLocal removes the instance in from this box: its record and its
+// folder. It publishes the state deleted with reason. in.op must be held,
+// and the server not run.
+func (m *Manager) removeLocal(in *rt, reason string) error {
+	name := in.name
 	m.mu.Lock()
-	delete(m.insts, name)
+	if m.insts[name] == in {
+		delete(m.insts, name)
+	}
 	m.mu.Unlock()
 	in.mu.Lock()
 	in.gen++
@@ -858,14 +971,8 @@ func (m *Manager) Delete(ctx context.Context, name string, purgeBackups bool) (e
 	if err := m.st.RemoveAll(instDir(name)); err != nil {
 		return err
 	}
-	if purgeBackups {
-		if err := m.st.RemoveAll(backupsDir + "/" + name); err != nil {
-			return err
-		}
-	}
-	st.State, st.Reason, st.Since, st.PID = Deleted, "deleted", m.now(), 0
+	st.State, st.Reason, st.Since, st.PID = Deleted, reason, m.now(), 0
 	m.publishState(name, st, hidden)
-	m.log.Info("instance deleted", "instance", name, "purge_backups", purgeBackups)
 	return nil
 }
 
@@ -999,15 +1106,27 @@ func (m *Manager) SetSecretsIf(name string, req SecretsRequest, cond Condition) 
 	if err := req.check(); err != nil {
 		return SecretFlags{}, 0, false, err
 	}
-	in.op.Lock()
+	if err := m.lockLive(in); err != nil {
+		return SecretFlags{}, 0, false, err
+	}
 	defer in.op.Unlock()
 	in.mu.Lock()
-	cfg := in.cfg.clone()
 	revision = in.revision
 	in.mu.Unlock()
 	if err := cond.check(name, revision); err != nil {
 		return SecretFlags{}, 0, false, err
 	}
+	return m.setSecretsLocked(in, req)
+}
+
+// setSecretsLocked makes the change of SetSecretsIf, without a condition.
+// in.op must be held and req checked.
+func (m *Manager) setSecretsLocked(in *rt, req SecretsRequest) (flags SecretFlags, revision int64, restartRequired bool, err error) {
+	name := in.name
+	in.mu.Lock()
+	cfg := in.cfg.clone()
+	revision = in.revision
+	in.mu.Unlock()
 	s, err := m.readSecrets(name)
 	if err != nil {
 		return SecretFlags{}, 0, false, err

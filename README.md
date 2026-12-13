@@ -19,11 +19,10 @@ Early development. **Not ready for real hosts yet.**
   UNCONFIRMED (see [docs/DESIGN.md](docs/DESIGN.md#the-real-server)). ESM is
   tested against a fake server that follows the adapter.
 - By default ESM hands a server its passwords in a private file and never
-  puts them on a command line. The real game server does not read that
-  file yet: a per-instance config file that the server reads its passwords
-  from is a planned item on the game side. Until it ships, a real server
-  only gets passwords in a compatibility mode that is unsafe on a shared
-  box; that game-side file is what removes the mode. See
+  puts them on a command line. The game server reads that file
+  (`-SecretsFile=`, in the game's source since EchoesOfDurinn#571); no real host has yet
+  been seen taking its passwords from it. Older server builds only get
+  passwords in a compatibility mode that is unsafe on a shared box. See
   [Server passwords](#server-passwords).
 - Linux is the first target. Windows hosts are planned for the first public
   release; the code already builds and its tests pass there.
@@ -362,7 +361,7 @@ esm token create --role site --name panel
 It may do what an `operator` may (look at everything, start, stop, restart,
 update to an installed build, back up, restore, download a backup, read
 logs and events, and looking for a newer ESM release, as every role may),
-and four calls more:
+and these calls more:
 
 - change what a panel needs of an instance (`PATCH /api/v1/instances/<name>`):
   `display_name`, `max_players`, `listed`, `rules` (the world rules),
@@ -375,6 +374,21 @@ and four calls more:
   overwriting a change made meanwhile, send the call with `If-Match` (see
   [Changing a server's settings without overwriting a
   change](#changing-a-servers-settings-without-overwriting-a-change));
+- create an instance (`POST /api/v1/instances`) with the fields above, its
+  `name`, `build` and `official` only: any other key (`extra_args`,
+  `limits`, `bind_ip`, `ports`, `secret_delivery`, ...) is 403 naming it.
+  Its ports are picked; it binds every address;
+- delete an instance (`DELETE /api/v1/instances/<name>`), but not with
+  `"purge_backups": true` (403 `purge_backups_admin_only`): its backups
+  stay for the admin;
+- set an instance's two passwords (`PUT /api/v1/instances/<name>/secrets`
+  with `server_password` and `admin_password`); a token there (the Steam
+  login token, the announcements or problem report token) is 403
+  `secret_admin_only`;
+- give an instance a Steam game server account and login token of its own,
+  replace the token, or delete the account
+  (`POST`/`DELETE /api/v1/instances/<name>/steam-token`; see
+  [Official servers](#official-servers-and-their-steam-login-tokens));
 - install a build from a Steam source of `esm.json`, and only from one:
   `{"source": "steam:<name>"}` (`POST /api/v1/builds`). A folder, an archive
   or an https address is a program that runs with ESM's own rights, and
@@ -384,10 +398,10 @@ and four calls more:
   `"exit_anyway": true`, which ends ESM with nothing to start it again: ESM
   never stays down because of the site (403).
 
-Everything else is 403 for it: tokens, logins, the audit log, creating and
-deleting instances, passwords and tokens of a server, deleting a build, the
-health check. Its role is not a step between `operator` and `admin`: a call
-that needs `admin` stays closed to it unless it is one of the four. It looks
+Everything else is 403 for it: tokens, logins, the audit log, the Steam Web
+API key, deleting a build, the health check. Its role is not a step between
+`operator` and `admin`: a call that needs `admin` stays closed to it unless
+it is one of those above. It looks
 at [jobs](#long-calls-as-jobs-for-a-panel) like every role, and cancels the
 installs from a Steam source, which it may start.
 
@@ -680,13 +694,15 @@ What a box needs before ESM can run an Echoes of Durinn dedicated server
   `<root>/instances/<name>/data/Saved/SaveGames/`; backups and restores
   copy that whole folder. Installing or removing a build never touches it.
   The server log is `<root>/instances/<name>/logs/server.log`.
-- **Passwords.** The game server takes its passwords (and its
-  announcements and problem report tokens) only on its command line today.
-  An instance whose server needs a join or admin password, or a token, must
-  be set to `secret_delivery: command_line` until the game reads the
-  secrets file, and that mode is unsafe on a shared box (see
-  [Server passwords](#server-passwords)). A Steam login token travels the
-  same way; no real server has used one yet.
+- **Passwords.** The game server reads its passwords and tokens from the
+  secrets file ESM writes (`-SecretsFile=`, game source EchoesOfDurinn#571); a server
+  build from before that takes them only on its command line, with
+  `secret_delivery: command_line`, which is unsafe on a shared box (see
+  [Server passwords](#server-passwords)). No real server has used a Steam
+  login token yet.
+- **Clusters.** An instance's `cluster` reaches its server as
+  `-ClusterId=<cluster>`; the game's reader of it (EchoesOfDurinn#649) is
+  not released yet.
 - **Lingering.** With systemd user units, turn on lingering once (above),
   or every server stops when the ESM account logs out.
 - **Memory.** One server used about 0.6 GB idle and up to about 2.2 GB with
@@ -866,6 +882,9 @@ esm build list
 esm game-settings                            # the game settings ESM knows by name
 esm create alpha --set HarvestRate=2 --set PvP=True  # ports are picked from the configured ranges
 esm secret alpha server-password < join-password.txt # a password or token, on standard input
+esm steam-api-key set < steam-key.txt        # the box's Steam Web API key (admin)
+esm create beta --official                   # with a Steam game server account and login token of its own
+esm steam-token beta replace                 # a new login token from Steam
 esm start alpha                              # waits until the server is ready
 esm status alpha
 esm logs alpha -n 100 -f
@@ -875,6 +894,7 @@ esm restore alpha 20260101T120000Z-manual
 esm jobs --state running                     # the long calls that a panel or the page started
 esm job job_3f9a1c07b2e44d8a91c0e5f2         # one job: its steps and how long each took
 esm stop alpha
+esm delete beta                              # a stopped instance; --purge-backups removes its backups too
 esm list --json
 esm build install steam:main                 # a new build of a Steam source, if there is one
 esm steam list
@@ -1065,9 +1085,9 @@ them to `instances/<name>/run/server-secrets.json` (readable by the ESM
 account only), tells the server where the file is, and removes the file
 when the server has stopped. No password is on a command line, so none is
 in the process list or in what the server logs, and there is nothing ESM
-would have to hide. This needs a game server that reads the file. A server
-build that cannot do that runs without passwords and tokens; ESM flags that on the
-running instance (`secrets_unconfirmed`).
+would have to hide. The game server reads the file (its source has the
+reader since EchoesOfDurinn#571). A server build from before that runs without passwords
+and tokens; ESM flags that on the running instance (`secrets_unconfirmed`).
 
 **The compatibility mode puts them on the command line.** It is for server
 builds that cannot read the file, has to be chosen per instance
@@ -1088,10 +1108,46 @@ the engine searches for. A secret that breaks one is refused when it is
 set, and an instance that holds one is not switched to the mode; the
 refusal names the secret and the rule, never the value or anything it
 holds. (With the secrets file a password may be anything, as before.) The
-mode does not make the passwords safe. It is there only until the game
-server reads its passwords from the per-instance file, and is removed then.
+mode does not make the passwords safe. It is there only for server builds
+from before the game read the file.
 
 More in [docs/DESIGN.md](docs/DESIGN.md#passwords).
+
+### Official servers and their Steam login tokens
+
+An official server logs on to Steam with a game server login token of its
+own. ESM makes and keeps those itself, with the box's Steam Web API key
+(made on [Steam's key page](https://steamcommunity.com/dev/apikey) by the
+account that owns the game; `steam_app_id` in `esm.json` must be set):
+
+```sh
+esm steam-api-key set < steam-web-api-key.txt   # checked with Steam, kept 0600, never shown
+esm steam-api-key status                        # set or not, when last checked
+esm create alpha --official                     # a Steam game server account for alpha, its token stored
+esm steam-token alpha replace                   # Steam makes a new token (the old one stops working)
+esm steam-token alpha delete                    # Steam deletes the account; the token is cleared
+esm delete alpha                                # deletes the account too
+esm steam-api-key clear
+```
+
+The key is an admin's alone (`GET`/`PUT`/`DELETE /api/v1/steam-api-key`);
+it never shows in an answer, a log, the audit log or an event, and never in
+a URL: ESM sends it to `api.steampowered.com` over HTTPS only, in the
+`x-webapi-key` header of the GET that lists the accounts (which checks the
+key) and in the body of the POSTs that make, replace and delete them. An
+instance shows its account's `steam_id` and whether its token is set,
+never the token. When Steam does not delete the account of an instance
+that is deleted, the instance is deleted anyway, and the answer, the audit
+log and `esm delete` say which account was left. A website's token
+(`site`) may make, replace and delete these tokens too, replacing one an
+admin set by hand.
+
+ESM does not compare its instances with Steam's list of accounts, and does
+not limit how many it makes. An ESM older than this feature, put back by a
+self-update rollback, deletes an official instance without deleting its
+Steam account, silently: look for the memo `esm:<instance>` in Steam's
+game server account list.
+More in [docs/DESIGN.md](docs/DESIGN.md#official-instances-and-steam-game-server-accounts).
 
 ## Safety rules
 
