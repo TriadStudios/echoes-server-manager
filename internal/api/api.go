@@ -46,6 +46,7 @@ import (
 	"github.com/TriadStudios/echoes-server-manager/internal/jobs"
 	"github.com/TriadStudios/echoes-server-manager/internal/release"
 	"github.com/TriadStudios/echoes-server-manager/internal/steam"
+	"github.com/TriadStudios/echoes-server-manager/internal/steamweb"
 	"github.com/TriadStudios/echoes-server-manager/internal/supervisor"
 	"github.com/TriadStudios/echoes-server-manager/internal/web"
 )
@@ -122,6 +123,8 @@ type Options struct {
 	Now func() time.Time
 	// Steam installs builds from Steam sources (optional).
 	Steam *steam.Manager
+	// SteamWeb keeps the Steam Web API key (optional).
+	SteamWeb *steamweb.Manager
 	// Release says whether a newer ESM release is out (optional), and
 	// SelfUpdate puts it in place of the running binary (optional).
 	// SelfUpdate refuses with a Conflict when nothing would start ESM again
@@ -260,6 +263,12 @@ func init() {
 	rs("POST", p+"/box/self-update", required, admin, "box.self_update", (*Server).selfUpdate)
 	r("GET", p+"/steam", required, read, "steam.list", (*Server).listSteam)
 	r("PUT", p+"/steam/{name}/password", required, admin, "steam.password", (*Server).steamPassword)
+	// The Steam Web API key that official instances' Steam game server
+	// accounts are made with: an admin's alone, and never shown (see
+	// steamweb).
+	r("GET", p+"/steam-api-key", required, admin, "steam_api_key.get", (*Server).steamAPIKeyStatus)
+	r("PUT", p+"/steam-api-key", required, admin, "steam_api_key.set", (*Server).setSteamAPIKey)
+	r("DELETE", p+"/steam-api-key", required, admin, "steam_api_key.clear", (*Server).clearSteamAPIKey)
 	r("GET", p+"/builds", required, read, "build.list", (*Server).listBuilds)
 	// Installing a build is installing a program that runs with ESM's own
 	// rights: admin only. Switching an instance to an installed build is
@@ -269,12 +278,22 @@ func init() {
 	r("DELETE", p+"/builds/{version}", required, admin, "build.delete", (*Server).deleteBuild)
 	rs("POST", p+"/builds/prune", required, admin, "build.prune", (*Server).pruneBuilds)
 	r("GET", p+"/instances", required, read, "instance.list", (*Server).listInstances)
-	r("POST", p+"/instances", required, admin, "instance.create", (*Server).createInstance)
+	// The site role creates an instance with the fields of a panel only
+	// (see limitCreate), an official one included.
+	rs("POST", p+"/instances", required, admin, "instance.create", (*Server).createInstance)
 	r("GET", p+"/instances/{name}", required, read, "instance.get", (*Server).getInstance)
 	// The site role changes the fields of a panel only (see limitPatch).
 	rs("PATCH", p+"/instances/{name}", required, admin, "instance.change", (*Server).patchInstance)
-	r("DELETE", p+"/instances/{name}", required, admin, "instance.delete", (*Server).deleteInstance)
-	r("PUT", p+"/instances/{name}/secrets", required, admin, "instance.secrets", (*Server).putSecrets)
+	// The site role deletes an instance, but never its backups (see
+	// deleteInstance).
+	rs("DELETE", p+"/instances/{name}", required, admin, "instance.delete", (*Server).deleteInstance)
+	// The site role sets the join and admin passwords only (see
+	// limitSecrets).
+	rs("PUT", p+"/instances/{name}/secrets", required, admin, "instance.secrets", (*Server).putSecrets)
+	// An instance's own Steam game server account and login token, made,
+	// replaced and deleted with the box's Steam Web API key.
+	rs("POST", p+"/instances/{name}/steam-token", required, admin, "instance.steam_token", (*Server).steamToken)
+	rs("DELETE", p+"/instances/{name}/steam-token", required, admin, "instance.steam_token.delete", (*Server).deleteSteamToken)
 	r("POST", p+"/instances/{name}/start", required, oper, "instance.start", (*Server).start)
 	r("POST", p+"/instances/{name}/stop", required, oper, "instance.stop", (*Server).stop)
 	r("POST", p+"/instances/{name}/restart", required, oper, "instance.restart", (*Server).restart)

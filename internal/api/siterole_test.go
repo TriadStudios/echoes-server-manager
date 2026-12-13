@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/TriadStudios/echoes-server-manager/internal/audit"
 	"github.com/TriadStudios/echoes-server-manager/internal/auth"
+	"github.com/TriadStudios/echoes-server-manager/internal/instances"
 	"github.com/TriadStudios/echoes-server-manager/internal/release"
 )
 
@@ -140,9 +142,9 @@ func TestSiteTokenIsRefusedWhatIsAdminsAlone(t *testing.T) {
 		{"DELETE", "/api/v1/tokens/" + sr.ids[auth.RoleAdmin], "{}"},
 		{"GET", "/api/v1/audit", ""},
 		{"GET", "/api/v1/users", ""},
-		{"POST", "/api/v1/instances", `{"name":"x"}`},
-		{"DELETE", "/api/v1/instances/x", "{}"},
-		{"PUT", "/api/v1/instances/x/secrets", `{"admin_password":"a long password"}`},
+		{"GET", "/api/v1/steam-api-key", ""},
+		{"PUT", "/api/v1/steam-api-key", `{"key":"a key"}`},
+		{"DELETE", "/api/v1/steam-api-key", "{}"},
 		{"PUT", "/api/v1/steam/main/password", `{"password":"x"}`},
 		{"DELETE", "/api/v1/builds/1.0", "{}"},
 		{"GET", "/api/v1/box/doctor", ""},
@@ -160,6 +162,73 @@ func TestSiteTokenIsRefusedWhatIsAdminsAlone(t *testing.T) {
 			e.Actor.ActingUser != "admin" {
 			t.Errorf("site token: %s %s: audit entry %+v", c.method, c.path, e)
 		}
+	}
+}
+
+// The site role creates and deletes instances and sets their passwords,
+// but no more: a new instance gets only the fields the role may change
+// afterwards (plus name, build and official), a delete never takes the
+// backups with it, and of the secrets it sets the join and admin passwords
+// alone. Each is refused with 403 before the call does anything (this rig
+// has no instances at all), whatever the value (a null too), and recorded.
+func TestSiteTokenIsLimitedOnInstanceCalls(t *testing.T) {
+	sr := newSiteRig(t)
+	for _, c := range []struct{ method, path, body, code, says string }{
+		{"POST", "/api/v1/instances", `{"name":"x","extra_args":["-X=1"]}`, "forbidden", "may not set extra_args"},
+		{"POST", "/api/v1/instances", `{"name":"x","secret_delivery":null}`, "forbidden", "may not set secret_delivery"},
+		{"POST", "/api/v1/instances", `{"name":"x","bind_ip":"127.0.0.1","ports":{"game":7777},"limits":{}}`, "forbidden", "bind_ip, limits, ports"},
+		{"POST", "/api/v1/instances", `{"name":"x","Official":true}`, "forbidden", "Official"},
+		{"POST", "/api/v1/instances", `[]`, "bad_request", "one JSON object"},
+		{"DELETE", "/api/v1/instances/x", `{"purge_backups":true}`, CodePurgeBackupsAdminOnly, "not its backups"},
+		{"PUT", "/api/v1/instances/x/secrets", `{"steam_login_token":"abcdefgh12"}`, CodeSecretAdminOnly, "may not set steam_login_token"},
+		{"PUT", "/api/v1/instances/x/secrets", `{"steam_login_token":null}`, CodeSecretAdminOnly, "steam_login_token"},
+		{"PUT", "/api/v1/instances/x/secrets", `{"server_password":"a long password","announcements_token":"abcdefgh12"}`, CodeSecretAdminOnly,
+			"may not set announcements_token; it may set admin_password, server_password"},
+		{"PUT", "/api/v1/instances/x/secrets", `{"problem_report_token":""}`, CodeSecretAdminOnly, "problem_report_token"},
+	} {
+		before := sr.auditCount()
+		rec := sr.asRole(auth.RoleSite, c.method, c.path, c.body, header(ActingUserHeader, "jane"))
+		want := http.StatusForbidden
+		if c.code == "bad_request" {
+			want = http.StatusBadRequest
+		}
+		if rec.Code != want || errorCode(rec) != c.code || !strings.Contains(rec.Body.String(), c.says) {
+			t.Errorf("site token: %s %s %s: %d %s", c.method, c.path, c.body, rec.Code, rec.Body)
+			continue
+		}
+		if want != http.StatusForbidden {
+			continue
+		}
+		e := sr.lastAudit()
+		if sr.auditCount() != before+1 || e.OK || e.Actor.Role != "site" || e.Actor.ActingUser != "jane" {
+			t.Errorf("site token: %s %s: audit entry %+v", c.method, c.path, e)
+		}
+	}
+}
+
+// Every field of a secrets call is classified for the site role, so that a
+// secret added later is an admin's until it is put on siteSecretFields.
+func TestEverySecretFieldIsClassifiedForTheSiteRole(t *testing.T) {
+	siteMay := map[string]bool{"server_password": true, "admin_password": true}
+	siteMayNot := map[string]bool{"announcements_token": true, "problem_report_token": true, "steam_login_token": true}
+	typ := reflect.TypeOf(instances.SecretsRequest{})
+	for i := range typ.NumField() {
+		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		switch {
+		case siteMay[name]:
+			if !siteSecretFields[name] {
+				t.Errorf("%s is the site role's, but not on siteSecretFields", name)
+			}
+		case siteMayNot[name]:
+			if siteSecretFields[name] {
+				t.Errorf("%s is an admin's, but on siteSecretFields", name)
+			}
+		default:
+			t.Errorf("the secret %s is not classified for the site role", name)
+		}
+	}
+	if len(siteSecretFields) != len(siteMay) {
+		t.Errorf("siteSecretFields %v", siteSecretFields)
 	}
 }
 

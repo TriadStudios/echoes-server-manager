@@ -68,6 +68,14 @@ type Status struct {
 	// readable by an earlier release.
 	UpdateUnverified    bool   `json:"update_unverified,omitempty"`
 	UpdateRollbackBuild string `json:"update_rollback_build,omitempty"`
+	// SteamID is the Steam id of the Steam game server account ESM made for
+	// the instance, and SteamLoginTokenSet says that it has a Steam login
+	// token (never the token). Both are filled when the status is read
+	// (GET instance, GET status), never stored in state.json or sent in a
+	// state event, and are left out of the JSON when empty, so a state file
+	// stays readable by an earlier release.
+	SteamID            string `json:"steam_id,omitempty"`
+	SteamLoginTokenSet bool   `json:"steam_login_token_set,omitempty"`
 }
 
 // BackoffDelay is the wait before the restart that follows crash number n

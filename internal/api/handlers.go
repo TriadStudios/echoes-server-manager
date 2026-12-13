@@ -444,6 +444,9 @@ type DeleteRequest struct {
 // Deleted names what was deleted.
 type Deleted struct {
 	Deleted string `json:"deleted"`
+	// SteamAccount says what became of the Steam game server account of a
+	// deleted instance that had one: deleted, or left in Steam and why.
+	SteamAccount *instances.SteamAccountDeletion `json:"steam_account,omitempty"`
 }
 
 // SecretsResult answers PUT /instances/{name}/secrets.
@@ -510,11 +513,17 @@ func (s *Server) listInstances(w http.ResponseWriter, r *http.Request, c *call) 
 }
 
 func (s *Server) createInstance(w http.ResponseWriter, r *http.Request, c *call) error {
+	if err := c.limitCreate(r); err != nil {
+		return err
+	}
 	var req instances.CreateRequest
 	if err := decode(r, &req); err != nil {
 		return err
 	}
 	c.target = req.Name
+	if err := c.limitCreated(&req); err != nil {
+		return err
+	}
 	v, err := s.o.Instances.Create(req)
 	if err != nil {
 		return err
@@ -566,17 +575,34 @@ func (s *Server) deleteInstance(w http.ResponseWriter, r *http.Request, c *call)
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	if err := s.o.Instances.Delete(r.Context(), name, req.PurgeBackups); err != nil {
+	if req.PurgeBackups && !c.role.Allows(auth.RoleAdmin) {
+		return errStatus(http.StatusForbidden, CodePurgeBackupsAdminOnly,
+			"the site role may delete an instance but not its backups: purge_backups is an admin's")
+	}
+	res, err := s.o.Instances.Delete(r.Context(), name, req.PurgeBackups)
+	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, Deleted{Deleted: name})
+	if d := res.SteamAccount; d != nil && !d.Deleted {
+		// The instance is gone, its Steam account is not: the audit log
+		// says so in an entry of its own, which never passes as done.
+		s.auditLeftUndone(c, "instance.steam_account.delete", name,
+			"instance "+name+" was deleted, but its Steam game server account "+d.SteamID+" was not: "+d.Error)
+	}
+	return writeJSON(w, http.StatusOK, Deleted{Deleted: name, SteamAccount: res.SteamAccount})
 }
 
 func (s *Server) putSecrets(w http.ResponseWriter, r *http.Request, c *call) error {
 	name := r.PathValue("name")
 	c.target = name
+	if err := c.limitSecrets(r); err != nil {
+		return err
+	}
 	var req instances.SecretsRequest
 	if err := decode(r, &req); err != nil {
+		return err
+	}
+	if err := c.limitSecretsSet(&req); err != nil {
 		return err
 	}
 	cond, err := ifMatch(r)

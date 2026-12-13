@@ -169,6 +169,12 @@ func TestRolesOfRoutes(t *testing.T) {
 			if r.Role != "admin" {
 				t.Errorf("%s %s needs admin, has %q", r.Method, r.Path, r.Role)
 			}
+		case r.Path == "/api/v1/steam-api-key":
+			// The key that Steam game server accounts are made with is an
+			// admin's alone, even whether one is set; never the site role's.
+			if r.Role != "admin" || r.Site {
+				t.Errorf("%s %s needs admin and is closed to the site role, has %q (site %v)", r.Method, r.Path, r.Role, r.Site)
+			}
 		case r.Method == "GET" && r.Path != "/api/v1/setup":
 			if r.Role != "read" {
 				t.Errorf("%s %s should be readable with the read role, has %q", r.Method, r.Path, r.Role)

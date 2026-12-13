@@ -38,6 +38,7 @@ import (
 	"github.com/TriadStudios/echoes-server-manager/internal/page"
 	"github.com/TriadStudios/echoes-server-manager/internal/release"
 	"github.com/TriadStudios/echoes-server-manager/internal/steam"
+	"github.com/TriadStudios/echoes-server-manager/internal/steamweb"
 	"github.com/TriadStudios/echoes-server-manager/internal/store"
 	"github.com/TriadStudios/echoes-server-manager/internal/supervisor"
 	"github.com/TriadStudios/echoes-server-manager/internal/svcunit"
@@ -77,6 +78,12 @@ type Options struct {
 	ReleaseAPI  string
 	ReleaseHTTP *http.Client
 	ReleaseKey  ed25519.PublicKey
+	// SteamWebAPI and SteamWebHTTP override where Steam's Web API is and
+	// the client that calls it (steamweb.DefaultBaseURL, a client of its
+	// own). Tests only: no other address is taken outside a test binary,
+	// and in a test binary Steam is not called unless SteamWebAPI is set.
+	SteamWebAPI  string
+	SteamWebHTTP *http.Client
 	// Executable is the binary a self-update replaces (default: the
 	// running one).
 	Executable string
@@ -99,12 +106,14 @@ type Service struct {
 	sup   supervisor.Supervisor
 	inst  *instances.Manager
 	steam *steam.Manager
-	api   *api.Server
-	rel   *release.Client
-	tcp   net.Listener
-	sock  net.Listener
-	web   *http.Server
-	local *http.Server
+	// steamWeb keeps the Steam Web API key (official instances).
+	steamWeb *steamweb.Manager
+	api      *api.Server
+	rel      *release.Client
+	tcp      net.Listener
+	sock     net.Listener
+	web      *http.Server
+	local    *http.Server
 	// apiTCP and apiWeb are the API listener (api_listener), nil when it
 	// is off; apiInfo is what GET /box shows of it.
 	apiTCP  net.Listener
@@ -224,10 +233,19 @@ func Start(o Options) (_ *Service, err error) {
 	s.steam = steam.New(steam.Options{Store: st, Config: cfg, Builds: bm, Audit: s.audit, Logger: log, Tick: o.SteamTick,
 		Installed: s.steamInstalled})
 	cleanups = append(cleanups, s.steam.Close)
+	var webAPI steamweb.API = steamweb.Offline("Steam's Web API is not called in tests")
+	if o.SteamWebAPI != "" || !testing.Testing() {
+		c, err := steamweb.NewClient(o.SteamWebAPI, o.SteamWebHTTP)
+		if err != nil {
+			return nil, err
+		}
+		webAPI = c
+	}
+	s.steamWeb = steamweb.New(steamweb.Options{Store: st, Config: cfg, API: webAPI, Logger: log})
 	if s.inst, err = instances.New(instances.Options{
 		Store: st, Config: cfg, Supervisor: s.sup, Builds: bm, Bus: s.bus, Logger: log,
 		WatchInterval: o.WatchInterval, SchedulerInterval: o.SchedulerInterval,
-		SteamTarget: s.steam.Target, Audit: s.audit,
+		SteamTarget: s.steam.Target, Audit: s.audit, SteamAccounts: s.steamWeb,
 	}); err != nil {
 		return nil, err
 	}
@@ -275,7 +293,7 @@ func Start(o Options) (_ *Service, err error) {
 		Started: time.Now(), KeepAlive: o.KeepAlive, PortHost: o.PortHost,
 		BodyTimeout: o.BodyTimeout, WriteTimeout: o.WriteTimeout, FailDelay: o.FailDelay,
 		Listen: s.tcp.Addr().String(), PublicHosts: cfg.PublicHosts, APIListener: s.apiInfo,
-		Steam: s.steam, Release: checker, SelfUpdate: s.selfUpdate, SelfUpdateCheck: s.selfUpdateCheck, LastSelfUpdate: lastUpdate,
+		Steam: s.steam, SteamWeb: s.steamWeb, Release: checker, SelfUpdate: s.selfUpdate, SelfUpdateCheck: s.selfUpdateCheck, LastSelfUpdate: lastUpdate,
 		Page: func(apiHandler http.Handler) http.Handler { return page.NewWithLogger(apiHandler, log) },
 	})
 	s.api = srv

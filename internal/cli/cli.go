@@ -86,11 +86,20 @@ Instances:
   create <name> [--build V] [--channel live|test] [--map M] [--world W]
          [--display-name N] [--cluster C] [--game-port P] [--query-port P]
          [--bind IP] [--max-players N] [--set Key=Value ...] [--arg -X=Y ...]
-         [--secret-delivery file|command_line]
+         [--secret-delivery file|command_line] [--official]
+                                --official also makes the instance a Steam game server
+                                account of its own (see steam-api-key)
+  delete <name> [--purge-backups]
+                                delete a stopped instance (and its Steam game server
+                                account); its backups are kept unless --purge-backups
   start|stop|restart <name>
   secret <name> server-password|admin-password|announcements-token|problem-report-token|
          steam-login-token [--clear]
                                 set a password or token, read from standard input
+  steam-token <name> create|replace|delete
+                                make the instance a Steam game server account and store
+                                its login token, have Steam replace the token, or delete
+                                the account and clear the token
   game-settings [--group access|world|chat|reports]
                                 the game settings ESM knows by name, for --set
   logs <name> [-n N] [-f] [--console]
@@ -118,12 +127,18 @@ Builds:
 Steam:
   steam list                    the Steam sources and what they last installed
   steam password <name> [--clear]   set a branch password, read from standard input
+  steam-api-key set|clear|status
+                                the Steam Web API key official instances' game server
+                                accounts are made with: set reads it from standard
+                                input and checks it with Steam; it is never shown
 
 Tokens:
   token create --role read|operator|admin|site [--name NAME]
                                 site is for a website's admin panel: what an
-                                operator may do, a few calls more, and no token,
-                                user, audit, secret or instance create/delete
+                                operator may do, a few calls more (creating and
+                                deleting instances, their passwords and Steam
+                                login tokens among them), and no token, user,
+                                audit or Steam Web API key
 
 Logins:
   user list                     the logins: name, role, last login, open sessions
@@ -211,6 +226,12 @@ func MainIn(args []string, stdin io.Reader, stdout, stderr io.Writer, version st
 		err = e.gameSettings(rest)
 	case "secret":
 		err = e.secret(rest, e.in)
+	case "delete":
+		err = e.deleteCmd(rest)
+	case "steam-token":
+		err = e.steamTokenCmd(rest)
+	case "steam-api-key":
+		err = e.steamAPIKeyCmd(rest, e.in)
 	default:
 		err = usageErr("unknown command %q (see esm help)", verb)
 	}

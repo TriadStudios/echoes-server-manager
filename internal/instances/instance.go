@@ -227,6 +227,10 @@ type Settings struct {
 type CreateRequest struct {
 	Name  string `json:"name"`
 	Build string `json:"build,omitempty"` // empty: the newest installed build of the channel
+	// Official makes the instance an official one: ESM makes a Steam game
+	// server account for it, whose login token becomes its
+	// steam_login_token (see Manager.Create).
+	Official bool `json:"official,omitempty"`
 	Settings
 }
 

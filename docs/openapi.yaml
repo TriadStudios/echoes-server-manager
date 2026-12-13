@@ -34,17 +34,24 @@ info:
     `esm token create --role site`); a login cannot. It is not a step
     between `operator` and `admin`: it may do everything `operator` may
     (looking for a newer release with `POST /box/release-check` among it),
-    and four calls more, each named `site` in its summary below:
+    and these calls more, each named `site` in its summary below:
     `PATCH /instances/{name}` with the settings of a panel only (a body
-    with any other key is 403 `forbidden`, naming it), `POST /builds` with
+    with any other key is 403 `forbidden`, naming it); `POST /instances`
+    with the name, the build, `official` and the same settings only (403
+    `forbidden` likewise); `DELETE /instances/{name}`, but never with
+    `purge_backups` true (403 `purge_backups_admin_only`);
+    `PUT /instances/{name}/secrets` with `server_password` and
+    `admin_password` only (any other key, a null too, is 403
+    `secret_admin_only`); `POST` and `DELETE /instances/{name}/steam-token`;
+    `POST /builds` with
     a Steam source only (`"source": "steam:<name>"`; a folder, an archive
     or an https source is 403 `forbidden`), `POST /builds/prune` and
     `POST /box/self-update`, which with `exit_anyway` true is 403
     `forbidden`. It also looks at jobs, and cancels the jobs that install
     from a Steam source (`DELETE /jobs/{id}`). Everything else that needs
     `admin` is 403 for it: tokens,
-    logins, the audit log (and the `audit` events), creating and deleting
-    instances, secrets, a Steam password, deleting a build, the health
+    logins, the audit log (and the `audit` events), the Steam Web API key
+    (`/steam-api-key`), a Steam password, deleting a build, the health
     check.
 
     A token of the `site` role may send `X-ESM-Acting-User: <name>`, the
@@ -78,7 +85,7 @@ info:
     must be `*` or one revision in double quotes; a list, a weak tag
     (`W/"3"`), a header sent twice and anything else is 400 `bad_if_match`.
     The checks run in this order: the role of the route, then (for a `site`
-    token on `PATCH`) its limits on the body, which are 403 whatever
+    token on `PATCH` and `PUT .../secrets`) its limits on the body, which are 403 whatever
     `If-Match` says and tell nothing about the revision; the JSON body (400);
     the form of `If-Match` (400); the instance (404); what the request holds
     that is wrong whatever the instance is (a `build` in a `PATCH`; the
@@ -88,9 +95,12 @@ info:
     of several changes made for the same revision at the same time exactly
     one is made.
 
-    Server passwords, and the game's announcements and problem report
-    tokens, are set with `PUT /api/v1/instances/{name}/secrets`
-    and nowhere else. By default a server gets them in a private file
+    Server passwords, and the game's announcements, problem report and Steam
+    login tokens, are set with `PUT /api/v1/instances/{name}/secrets`
+    and nowhere else, except that ESM sets the Steam login token of an
+    official instance itself (`POST /instances` with `official`, and
+    `/instances/{name}/steam-token`), from a Steam game server account it
+    makes with the box's Steam Web API key (`/steam-api-key`). By default a server gets them in a private file
     (`secret_delivery: file`). An instance set to
     `secret_delivery: command_line` passes them on the server command line,
     which is unsafe on a shared box: every account on the box can read the
@@ -634,10 +644,32 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
     post:
       tags: [instances]
-      summary: Create an instance (admin)
+      summary: Create an instance (admin or site)
       description: |
         Ports left out (or 0) are picked from the configured ranges. The
-        instance is stopped until started. A rule key or an extra argument
+        instance is stopped until started.
+
+        With `official: true` the instance is an official one: ESM also
+        makes it a Steam game server account of its own
+        (IGameServersService/CreateAccount for `steam_app_id`, with the memo
+        `esm:<name>@<host name>`), stores the account's login token as its
+        `steam_login_token` and shows the account's Steam id
+        (`steam_account`, and `status.steam_id`), never the token. That
+        needs a Steam Web API key (`PUT /steam-api-key`; 409
+        `steam_api_key_not_set`) and `steam_app_id` in esm.json (409
+        `steam_app_id_not_set`), checked before anything is made. When
+        Steam does not make the account (422 `steam_failed`, or
+        `steam_key_refused`), the new instance is removed again. When the
+        account is made but cannot be stored, ESM deletes it again and
+        answers 422 `steam_account_not_stored`; if Steam does not delete it
+        either, the message names its Steam id, to delete by hand. An
+        official instance is created at revision 2 (storing its token is a
+        change of secrets).
+
+        A token of the `site` role may send `name`, `build`, `official` and
+        the settings it may change with `PATCH` (see there) only: any other
+        key, a null too, is 403 `forbidden`, naming it, and nothing is made.
+ A rule key or an extra argument
         that looks like a secret is refused with 422 `looks_like_secret`;
         passwords are set with `PUT .../secrets`. Every value that goes
         onto the server command line follows the rules in Settings (422
@@ -652,13 +684,14 @@ paths:
             schema: { $ref: "#/components/schemas/CreateInstance" }
       responses:
         "201":
-          description: Created, at revision 1.
+          description: Created, at revision 1 (2 for an official instance).
           headers:
             ETag: { $ref: "#/components/headers/ETag" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InstanceChange" }
         "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
   /api/v1/instances/{name}:
@@ -754,8 +787,24 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
     delete:
       tags: [instances]
-      summary: Delete a stopped instance (admin)
-      description: Backups are kept unless purge_backups is true.
+      summary: Delete a stopped instance (admin or site)
+      description: |
+        Backups are kept unless purge_backups is true. A running instance is
+        409 `instance_running`.
+
+        An instance with a Steam game server account that ESM made (an
+        official one, or one given a token with `POST .../steam-token`) has
+        the account deleted first (IGameServersService/DeleteAccount). When
+        that does not work (Steam cannot be reached, refuses, or no key is
+        set any more) the instance is still deleted here, and the answer's
+        `steam_account` says that the account was not deleted, its Steam
+        id and why; the audit log gets an entry of its own
+        (`instance.steam_account.delete`, not ok) saying so. Such an
+        account is deleted in the Steamworks game server account page.
+
+        A token of the `site` role may delete an instance, but not its
+        backups: `purge_backups: true` is 403 `purge_backups_admin_only`, and
+        nothing is deleted.
       parameters:
         - $ref: "#/components/parameters/Name"
       requestBody:
@@ -768,13 +817,20 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Deleted" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
   /api/v1/instances/{name}/secrets:
     put:
       tags: [instances]
-      summary: Set or clear the passwords and tokens (admin)
+      summary: Set or clear the passwords and tokens (admin or site)
       description: |
+        A token of the `site` role may send `server_password` and
+        `admin_password` only: any other key (the three tokens), a null
+        too, is 403 `secret_admin_only`, naming it, and nothing is set. A
+        site panel gets an instance a Steam login token with
+        `POST .../steam-token` instead.
+
         A field left out stays as it is; an empty string clears it. Secrets
         are never returned. This is the only way to set a server password
         or one of the three tokens (the game settings SteamLoginToken,
@@ -826,8 +882,72 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SecretsResult" }
         "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "412": { $ref: "#/components/responses/Changed" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/v1/instances/{name}/steam-token:
+    post:
+      tags: [instances]
+      summary: Give an instance a Steam login token of its own (admin or site)
+      description: |
+        With the box's Steam Web API key: an instance without a Steam game
+        server account that ESM made gets one (CreateAccount, as for an
+        official instance), and one with an account has Steam replace its
+        login token (ResetLoginToken; the old token stops working at once).
+        Either way the token is stored as the instance's
+        `steam_login_token` (a change of secrets: the revision grows by 1)
+        and reaches the server at its next start (`restart_required` while
+        it runs). The token is never shown. `mode` `create` is 409
+        `steam_account_exists` when there is an account, `replace` 409
+        `no_steam_account` when there is none. Without a key 409
+        `steam_api_key_not_set`, without `steam_app_id` 409
+        `steam_app_id_not_set`; when Steam refuses, 422 `steam_failed` (or
+        `steam_key_refused`) and nothing is changed. A new account that
+        cannot be stored is deleted again (422 `steam_account_not_stored`,
+        with its Steam id when Steam does not delete it either); a new token
+        that cannot be stored is 422 `steam_token_not_stored` (the old one
+        no longer works: replace it again).
+      parameters:
+        - $ref: "#/components/parameters/Name"
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SteamTokenRequest" }
+      responses:
+        "200":
+          description: Made or replaced.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SteamTokenResult" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [instances]
+      summary: Delete an instance's Steam game server account and clear its token (admin or site)
+      description: |
+        The account ESM made is deleted with Steam (DeleteAccount); then its
+        record and the `steam_login_token` are removed. When Steam does not
+        delete it (422 `steam_failed`, 409 `steam_api_key_not_set`), nothing
+        is changed, and the call can be made again. An instance with a
+        token set by hand and no account ESM made has the token cleared,
+        without a call to Steam (`action` `cleared`). One with neither is
+        404 `no_steam_token`.
+      parameters:
+        - $ref: "#/components/parameters/Name"
+      responses:
+        "200":
+          description: Deleted (or cleared).
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SteamTokenResult" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
   /api/v1/instances/{name}/start:
     post:
@@ -1269,6 +1389,68 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /api/v1/steam-api-key:
+    get:
+      tags: [box]
+      summary: Whether a Steam Web API key is set (admin)
+      description: |
+        The key Steam game server accounts are made with, for official
+        instances. Only whether one is set, when it was set and last
+        checked, and `steam_app_id` are shown, never the key; it is an
+        admin's alone (the `site` role gets 403 `forbidden`).
+      responses:
+        "200":
+          description: The key's status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SteamAPIKeyStatus" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [box]
+      summary: Set the Steam Web API key (admin)
+      description: |
+        The key is checked with one call to Steam
+        (IGameServersService/GetAccountList) and kept only when Steam takes
+        it, in `<root>/secrets/steam-web-api.json` (0600). A key Steam
+        refuses is 422 `steam_key_refused`, one that could not be checked
+        (Steam cannot be reached, answers otherwise) 422 `steam_failed`,
+        and neither is kept. A key is 1 to 128 printable ASCII characters
+        without white space (422 `invalid`). It is never returned, logged,
+        written to the audit log or put in an error, and ESM sends it to
+        Steam only in the body of an HTTPS POST to api.steampowered.com,
+        never in a URL.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SteamAPIKeyRequest" }
+      responses:
+        "200":
+          description: Set; `accounts` is how many game server accounts Steam listed for it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SteamAPIKeyStatus" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [box]
+      summary: Remove the Steam Web API key (admin)
+      description: |
+        No call to Steam is made: the accounts made with the key stay, and
+        their instances keep their tokens. Without a key, official
+        instances cannot be made, their tokens not replaced, and an instance
+        deleted then keeps its Steam account (the answer says so).
+      responses:
+        "200":
+          description: Removed (or there was none).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SteamAPIKeyStatus" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /api/v1/clusters:
     get:
       tags: [instances]
@@ -1931,6 +2113,51 @@ components:
       properties:
         name: { type: string }
         password_set: { type: boolean }
+    SteamAPIKeyRequest:
+      type: object
+      required: [key]
+      additionalProperties: false
+      properties:
+        key: { type: string, maxLength: 128 }
+    SteamAPIKeyStatus:
+      type: object
+      properties:
+        set: { type: boolean }
+        set_at: { type: string, format: date-time, description: When it was set (left out when none is). }
+        checked_at: { type: string, format: date-time, description: When Steam last took it (it is checked when it is set). }
+        steam_app_id: { type: string, description: "The app id of esm.json that accounts are made for (\"\" when not set)." }
+        accounts: { type: integer, description: How many game server accounts Steam listed for the key (in the answer of a PUT only). }
+    SteamAccount:
+      type: object
+      description: The Steam game server account ESM made for an instance. Its login token is the instance's steam_login_token and never shown.
+      properties:
+        steam_id: { type: string, description: The account's Steam id (64-bit and written as a string). }
+        created_at: { type: string, format: date-time }
+        token_reset_at: { type: string, format: date-time, description: When Steam last replaced its login token (left out when never). }
+    SteamTokenRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          type: string
+          enum: ["", create, replace]
+          description: |
+            create refuses an instance that has an account, replace one
+            that has none; empty (the default) does whichever is due.
+    SteamTokenResult:
+      type: object
+      properties:
+        instance: { type: string }
+        action: { type: string, enum: [created, replaced, deleted, cleared] }
+        steam_account:
+          description: The account now; null once deleted.
+          oneOf:
+            - $ref: "#/components/schemas/SteamAccount"
+            - type: "null"
+        deleted_steam_id: { type: string, description: The account deleted (action deleted). }
+        secrets: { $ref: "#/components/schemas/SecretFlags" }
+        revision: { type: integer, minimum: 1, description: The instance's revision after this change (also the `ETag` of the answer). }
+        restart_required: { type: boolean }
     Unknown:
       type: object
       description: A value that could not be read, and why.
@@ -2178,7 +2405,17 @@ components:
             Settings) and counts twice in the length of the line. A change
             reaches a running server at its next start (restart_required is
             true). Neither switch can be set by a rule or an extra argument.
-        cluster: { type: string }
+        cluster:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,31}$"
+          description: |
+            The cluster the instance belongs to; "" for none. It reaches the
+            server as -ClusterId=<cluster> (not passed without one), which
+            the game reads to show the cluster and filter its server list by
+            it (UNCONFIRMED: the game's reader is not released yet). A
+            cluster set or changed follows the rules for values on the
+            command line (see Settings), and the switch cannot be set by a
+            rule or an extra argument.
         channel: { type: string, enum: [live, test] }
         map:
           type: string
@@ -2295,6 +2532,13 @@ components:
           properties:
             name: { type: string, pattern: "^[a-z][a-z0-9-]{0,31}$" }
             build: { type: string, description: Default is the newest installed build of the channel. }
+            official:
+              type: boolean
+              default: false
+              description: |
+                Make the instance a Steam game server account of its own,
+                whose login token becomes its steam_login_token (needs the
+                Steam Web API key and steam_app_id; see POST /instances).
     Instance:
       type: object
       properties:
@@ -2354,7 +2598,7 @@ components:
           description: |
             With the warning unsafe_stored_settings, the settings it is
             about, never their values: name (which cannot be changed),
-            display_name, world, map,
+            display_name, world, map, cluster,
             rules.<key>, extra_args.<position from 1>, and with
             secret_delivery command_line the secrets by their field
             (server_password, admin_password, announcements_token,
@@ -2364,6 +2608,11 @@ components:
           examples: [["rules.Banner", "extra_args.2", "admin_password"]]
         update_available: { type: boolean, description: A newer build of the instance's Steam source is installed (see update). }
         update: { $ref: "#/components/schemas/UpdateInfo" }
+        steam_account:
+          description: The Steam game server account ESM made for the instance (an official instance), null when it has none.
+          oneOf:
+            - $ref: "#/components/schemas/SteamAccount"
+            - type: "null"
     Live:
       type: object
       description: |
@@ -2472,6 +2721,17 @@ components:
       type: object
       properties:
         deleted: { type: string }
+        steam_account:
+          type: object
+          description: |
+            Of an instance that had a Steam game server account ESM made
+            (left out otherwise): whether Steam deleted it. When deleted is
+            false the account is still in Steam, error says why, and it is
+            deleted by hand in the Steamworks game server account page.
+          properties:
+            steam_id: { type: string }
+            deleted: { type: boolean }
+            error: { type: string }
     SecretsRequest:
       type: object
       properties:
@@ -2540,6 +2800,18 @@ components:
         update_rollback_build:
           type: string
           description: The build the next start goes back to when the new one does not get ready (left out when update_unverified is not set). It counts as in use, so pruning keeps it.
+        steam_id:
+          type: string
+          description: |
+            The Steam id of the Steam game server account ESM made for the
+            instance (left out when it has none). In GET of an instance and
+            of its status; not in state events.
+        steam_login_token_set:
+          type: boolean
+          description: |
+            Whether the instance has a Steam login token (never the token;
+            left out when it has none). In GET of an instance and of its
+            status; not in state events.
     UpdateRequest:
       type: object
       required: [to]

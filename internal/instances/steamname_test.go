@@ -324,7 +324,7 @@ func TestServerNameIsHeldTo63Bytes(t *testing.T) {
 			}
 		}
 		if cerr == nil {
-			if err := m.Delete(context.Background(), "beta", true); err != nil {
+			if _, err := m.Delete(context.Background(), "beta", true); err != nil {
 				t.Fatal(err)
 			}
 		}
