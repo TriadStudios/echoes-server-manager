@@ -1131,12 +1131,22 @@ esm steam-api-key clear
 ```
 
 The key is an admin's alone (`GET`/`PUT`/`DELETE /api/v1/steam-api-key`);
-it never shows in an answer, a log, the audit log or an event, and ESM
-sends it to Steam only in the body of an HTTPS POST to
-`api.steampowered.com`. An instance shows its account's `steam_id` and
-whether its token is set, never the token. When Steam does not delete the
-account of an instance that is deleted, the instance is deleted anyway,
-and the answer, the audit log and `esm delete` say which account was left.
+it never shows in an answer, a log, the audit log or an event, and never in
+a URL: ESM sends it to `api.steampowered.com` over HTTPS only, in the
+`x-webapi-key` header of the GET that lists the accounts (which checks the
+key) and in the body of the POSTs that make, replace and delete them. An
+instance shows its account's `steam_id` and whether its token is set,
+never the token. When Steam does not delete the account of an instance
+that is deleted, the instance is deleted anyway, and the answer, the audit
+log and `esm delete` say which account was left. A website's token
+(`site`) may make, replace and delete these tokens too, replacing one an
+admin set by hand.
+
+ESM does not compare its instances with Steam's list of accounts, and does
+not limit how many it makes. An ESM older than this feature, put back by a
+self-update rollback, deletes an official instance without deleting its
+Steam account, silently: look for the memo `esm:<instance>` in Steam's
+game server account list.
 More in [docs/DESIGN.md](docs/DESIGN.md#official-instances-and-steam-game-server-accounts).
 
 ## Safety rules

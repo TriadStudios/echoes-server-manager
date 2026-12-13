@@ -747,19 +747,27 @@ those itself, with the box's Steam Web API key.
   with one call to Steam (`GetAccountList`) and keeps it only when Steam
   takes it (422 `steam_key_refused` when Steam refuses it, 422
   `steam_failed` when it cannot be checked), in
-  `secrets/steam-web-api.json` (0600). `GET` (`esm steam-api-key status`)
+  `secrets/steam-web-api.json` (0600). The check is made without holding
+  the key's lock; a set or clear by another call in the meantime makes it
+  store nothing (409 `steam_api_key_changed`), so a clear is never undone by
+  a set that started before it. `GET` (`esm steam-api-key status`)
   says whether one is set, when it was set and last checked, and
   `steam_app_id`; never the key. `DELETE` (`esm steam-api-key clear`)
   removes it, with no call to Steam: the accounts made with it stay. All
   three are an admin's alone; the site role gets 403. The key is never
   logged, written to the audit log, put in an event, an error or an answer.
-- **The calls.** `internal/steamweb`. Every call is an HTTPS POST to
-  `https://api.steampowered.com/IGameServersService/<Method>/v1/` with a
-  form-encoded body that holds the key: never in a URL, so no error that
-  repeats a URL can carry it. Steam's Web API overview says its service
-  interfaces take POST, `GetAccountList` (documented as GET) included;
-  that is UNCONFIRMED against the real Web API until a box has run it.
-  The methods: `CreateAccount` (appid `steam_app_id`, memo
+- **The calls.** `internal/steamweb`, over HTTPS to
+  `https://api.steampowered.com/IGameServersService/<Method>/v1/`, and the
+  key never in a URL, so no error that repeats a URL can carry it.
+  `GetAccountList` is a GET with no body and nothing in the query, its key
+  in the `x-webapi-key` request header: Steam answers a POST to it with 405
+  (seen with a real key, 2026-12-13, when a GET with the header listed the
+  accounts). `CreateAccount`, `ResetLoginToken` and `DeleteAccount` are
+  POSTs with a form-encoded body that holds the key and the call's fields
+  (Steam refuses a GET to them with 405 and answers a POST with a bad key
+  403; with a real key they are UNCONFIRMED, as they change accounts and
+  no test has called them). The test stand-in answers the wrong method of
+  each with 405, as Steam does. The methods: `CreateAccount` (appid `steam_app_id`, memo
   `esm:<instance>@<host name>`, at most 64 bytes) answers the account's
   `steamid` and `login_token`; `ResetLoginToken` a new `login_token`;
   `DeleteAccount` nothing; `GetAccountList` the account's game server
@@ -793,16 +801,39 @@ those itself, with the box's Steam Web API key.
   at its next start. `DELETE` (`esm steam-token <name> delete`) has Steam
   delete the account, then removes its record and clears the token; when
   Steam does not delete it nothing is changed, so it can be tried again. A
-  token set by hand, with no account ESM made, is only cleared.
+  token set by hand, with no account ESM made, is only cleared by `DELETE`,
+  and replaced by a new account's token by `POST`. The site role may do
+  both, on purpose: the website runs the servers and decides their tokens,
+  so a token an admin set by hand is not protected from it.
 - **Deleting an instance** with an account has Steam delete the account
   first. When that fails (Steam down, no key any more), the instance is
   still deleted, and the answer's `steam_account` says the account was not
   deleted, its Steam id and why; the audit log gets an entry of its own
   (`instance.steam_account.delete`, not ok, with the Steam id), and the
-  service log a warning. `esm delete` prints it as a WARNING.
-- **What stays open.** The real Web API has not been called by a test;
-  that a server given the token logs on with it is UNCONFIRMED (see
-  [The real server](#the-real-server)).
+  service log a warning. `esm delete` prints it as a WARNING. When the
+  record of the account (`steam-account.json`) cannot be read, the delete
+  still goes on; the answer says an account may be left in Steam without
+  knowing which (`steam_id` ""), and names the memo to look for.
+- **A delete races nothing.** Every call that changes an instance takes its
+  life-cycle lock and then checks that the instance is still the one its
+  name lists: a start, stop, restart, update, backup, restore, change,
+  secrets or token call that waited behind a delete (which holds the lock
+  while Steam answers, up to 20 seconds) gets 404 and does nothing, so no
+  server is launched for a deleted instance and its folder does not come
+  back.
+- **An older ESM orphans the accounts.** A release from before official
+  instances, put back by the [rollback of a self-update](#trust) or by
+  hand, knows nothing of `steam-account.json`: it deletes an official
+  instance without asking Steam to delete its account, and says nothing.
+  The account and its token are left in Steam (look for the memo
+  `esm:<instance>` in the game server account list); while such a release
+  runs, delete official instances with the newer one, or by hand on both
+  sides.
+- **What stays open.** The POSTs above against the real Web API, and that
+  a server given the token logs on with it (see
+  [The real server](#the-real-server)), are UNCONFIRMED. See also
+  [Known limits](#known-limits): no reconciliation with Steam, no limit on
+  how many accounts are made.
 
 ### On the command line (compatibility mode)
 
@@ -1372,7 +1403,12 @@ service unit runs, because the new binary may not run at all:
 
 What this does not do: the pending file is written by the ESM that runs
 the update, so the update to the first release that has all this is not
-protected (the ESM it starts from writes none), and the next one is. A new
+protected (the ESM it starts from writes none), and the next one is. An
+ESM put back that is older than [official
+instances](#official-instances-and-steam-game-server-accounts) deletes an
+official instance without deleting its Steam game server account, and
+says nothing of it: the account stays in Steam until it is deleted by
+hand. A new
 ESM that stays up 30 seconds and then fails is not rolled back, and
 restarting the service three times within 30 seconds of an update counts
 like three failed starts. Files the new ESM changed (`esm.json`, with a
@@ -2043,7 +2079,8 @@ the box.
   tokens are 403 `secret_admin_only` (a key, a null too, checked twice like
   the fields of a change; a test classifies every field of the request), and
   a panel gets an instance a Steam login token with `steam-token` instead,
-  from an account ESM makes. `PATCH` (next bullet), `POST /api/v1/builds` with a folder, an archive or an
+  from an account ESM makes (which replaces a token an admin set by hand,
+  on purpose). `PATCH` (next bullet), `POST /api/v1/builds` with a folder, an archive or an
   https address, which is a program that runs with ESM's own rights (see
   [Builds](#builds)), is refused: only a source `steam:<name>` goes on, and
   that one names a source the admin put in `esm.json`; the check reads the
@@ -2496,6 +2533,18 @@ fake, and nowhere else.
   release).
 
 ## Known limits
+
+- **No reconciliation with Steam.** ESM checks the Steam Web API key with
+  `GetAccountList` but does not compare that list with its instances: an
+  account deleted or reset in Steam by hand, one left by an older ESM (see
+  [Official instances](#official-instances-and-steam-game-server-accounts)),
+  or one whose `CreateAccount` answer was lost (a timeout after Steam made
+  it) is not found by ESM. Look for the memos `esm:<instance>` in Steam's
+  game server account list.
+- **No limit on making accounts.** Nothing bounds how many official
+  instances or new accounts a caller (the site role among them) makes, or
+  how fast; Steam has its own limit of game server accounts per owner, and
+  ESM reports its refusal as `steam_failed`.
 
 - **Jobs are lost when ESM ends.** They are kept in memory only (see
   [Jobs](#jobs)): after a restart of ESM, a panel that was following a job

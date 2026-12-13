@@ -907,7 +907,10 @@ paths:
         cannot be stored is deleted again (422 `steam_account_not_stored`,
         with its Steam id when Steam does not delete it either); a new token
         that cannot be stored is 422 `steam_token_not_stored` (the old one
-        no longer works: replace it again).
+        no longer works: replace it again). A token set by hand (PUT
+        .../secrets, admin) with no account ESM made is replaced by the new
+        account's token; the site role may do that, on purpose: a website
+        that runs the servers decides their tokens.
       parameters:
         - $ref: "#/components/parameters/Name"
       requestBody:
@@ -934,8 +937,9 @@ paths:
         delete it (422 `steam_failed`, 409 `steam_api_key_not_set`), nothing
         is changed, and the call can be made again. An instance with a
         token set by hand and no account ESM made has the token cleared,
-        without a call to Steam (`action` `cleared`). One with neither is
-        404 `no_steam_token`.
+        without a call to Steam (`action` `cleared`); the site role may do
+        that too, on purpose, as for POST. One with neither is 404
+        `no_steam_token`.
       parameters:
         - $ref: "#/components/parameters/Name"
       responses:
@@ -1415,11 +1419,15 @@ paths:
         it, in `<root>/secrets/steam-web-api.json` (0600). A key Steam
         refuses is 422 `steam_key_refused`, one that could not be checked
         (Steam cannot be reached, answers otherwise) 422 `steam_failed`,
-        and neither is kept. A key is 1 to 128 printable ASCII characters
-        without white space (422 `invalid`). It is never returned, logged,
-        written to the audit log or put in an error, and ESM sends it to
-        Steam only in the body of an HTTPS POST to api.steampowered.com,
-        never in a URL.
+        and neither is kept. When the key was set or cleared by another
+        call while this one was being checked, nothing is stored (409
+        `steam_api_key_changed`). A key is 1 to 128 printable ASCII
+        characters without white space (422 `invalid`). It is never
+        returned, logged, written to the audit log or put in an error, and
+        never put in a URL: ESM sends it to api.steampowered.com over HTTPS
+        only, in the `x-webapi-key` request header of GetAccountList (a GET,
+        as Steam requires) and in the form body of the POSTs that make,
+        replace and delete accounts.
       requestBody:
         required: true
         content:
@@ -1434,6 +1442,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
     delete:
       tags: [box]
@@ -2728,6 +2737,9 @@ components:
             (left out otherwise): whether Steam deleted it. When deleted is
             false the account is still in Steam, error says why, and it is
             deleted by hand in the Steamworks game server account page.
+            steam_id is "" when the record of the account could not be read:
+            an account may then be left in Steam, and ESM does not know
+            which (its memo starts esm:<instance>).
           properties:
             steam_id: { type: string }
             deleted: { type: boolean }
@@ -2804,14 +2816,15 @@ components:
           type: string
           description: |
             The Steam id of the Steam game server account ESM made for the
-            instance (left out when it has none). In GET of an instance and
-            of its status; not in state events.
+            instance (left out when it has none). Read when the status is
+            asked for: in GET of an instance and of its status and in the
+            answers of start, stop, restart, update and restore; not in
+            state events or the stored state.
         steam_login_token_set:
           type: boolean
           description: |
             Whether the instance has a Steam login token (never the token;
-            left out when it has none). In GET of an instance and of its
-            status; not in state events.
+            left out when it has none). Where steam_id is.
     UpdateRequest:
       type: object
       required: [to]
