@@ -53,7 +53,7 @@ func officialESM(t *testing.T, s *testkit.SteamWeb) *harness {
 	t.Helper()
 	return newESMTuned(t, "process", func(o *service.Options) {
 		o.SteamWebAPI, o.SteamWebHTTP = s.URL, s.Client
-	}, func(cfg map[string]any) { cfg["steam_app_id"] = "5607490" })
+	}, func(cfg map[string]any) { cfg["steam_app_id"] = "3694520" })
 }
 
 // noSteamSecretIn fails the test when text holds the key or a login token
@@ -115,7 +115,7 @@ func scanRoot(t *testing.T, h *harness, s *testkit.SteamWeb, keep ...string) {
 // events, the CLI's output, every file but their own, and every URL.
 func TestOfficialServersWithSteam(t *testing.T) {
 	t.Parallel()
-	s := testkit.NewSteamWeb(t, sentinelSteamKey, 5607490)
+	s := testkit.NewSteamWeb(t, sentinelSteamKey, 3694520)
 	h := officialESM(t, s)
 	site := h.token("site")
 	h.install(testkit.BuildOptions{Version: "1.0"})
@@ -181,7 +181,7 @@ func TestOfficialServersWithSteam(t *testing.T) {
 		t.Fatalf("set: %d %s", code, out)
 	}
 	var ks steamweb.KeyStatus
-	if st := call(h.admin, "", "GET", "/api/v1/steam-api-key", nil, &ks); st != http.StatusOK || !ks.Set || ks.CheckedAt.IsZero() || ks.AppID != "5607490" {
+	if st := call(h.admin, "", "GET", "/api/v1/steam-api-key", nil, &ks); st != http.StatusOK || !ks.Set || ks.CheckedAt.IsZero() || ks.AppID != "3694520" {
 		t.Fatalf("key status: %d %+v", st, ks)
 	}
 	if fi, err := os.Stat(filepath.Join(h.root, "secrets", "steam-web-api.json")); err != nil || (fi.Mode().Perm()&0o077 != 0 && runtime.GOOS != "windows") {
@@ -203,7 +203,7 @@ func TestOfficialServersWithSteam(t *testing.T) {
 	}
 	accts := s.Accounts()
 	if len(accts) != 1 || iv.SteamAccount == nil || iv.SteamAccount.SteamID != accts[0].SteamID || !iv.Secrets.SteamLoginTokenSet || iv.Revision != 2 ||
-		accts[0].AppID != 5607490 || !strings.HasPrefix(accts[0].Memo, "esm:alpha") {
+		accts[0].AppID != 3694520 || !strings.HasPrefix(accts[0].Memo, "esm:alpha") {
 		t.Fatalf("official: %+v, accounts %+v", iv.View, accts)
 	}
 	alphaID := accts[0].SteamID
@@ -212,7 +212,8 @@ func TestOfficialServersWithSteam(t *testing.T) {
 		t.Fatalf("status: %+v", st)
 	}
 	// Its server gets the token in its secrets file, and the cluster.
-	if code := call(site, "jane", "POST", "/api/v1/instances/alpha/start?wait=true", struct{}{}, &st); code != http.StatusOK || st.State != instances.Running {
+	if code := call(site, "jane", "POST", "/api/v1/instances/alpha/start?wait=true", struct{}{}, &st); code != http.StatusOK || st.State != instances.Running ||
+		st.SteamID != alphaID || !st.SteamLoginTokenSet {
 		t.Fatalf("start: %d %+v", code, st)
 	}
 	secretsFile := filepath.Join(h.instDir("alpha"), "run", gameserver.SecretsFileName)
@@ -335,10 +336,28 @@ func TestOfficialServersWithSteam(t *testing.T) {
 	noSteamSecretIn(t, s, "an answer, the CLI's output or an event", shown.all())
 	noSteamSecretIn(t, s, "the service log", h.stderr.String())
 	scanRoot(t, h, s)
+	// GetAccountList is a GET with the key in its header, the rest POSTs
+	// with the key in the body, and no URL holds a key.
+	var gets, posts int
 	for _, r := range s.Requests() {
-		if r.Query != "" || strings.Contains(r.Path, sentinelSteamKey) || r.Method != http.MethodPost {
+		if r.Query != "" || strings.Contains(r.Path, sentinelSteamKey) || strings.Contains(r.Path, refusedSteamKey) {
 			t.Errorf("a call to Steam: %s %s?%s", r.Method, r.Path, r.Query)
 		}
+		switch {
+		case r.Path == "/IGameServersService/GetAccountList/v1/":
+			gets++
+			if r.Method != http.MethodGet || r.Headers.Get(steamweb.KeyHeader) == "" || len(r.Form) != 0 {
+				t.Errorf("GetAccountList: %s, key header set %v, form %d", r.Method, r.Headers.Get(steamweb.KeyHeader) != "", len(r.Form))
+			}
+		default:
+			posts++
+			if r.Method != http.MethodPost || r.Form.Get("key") == "" || r.Headers.Get(steamweb.KeyHeader) != "" {
+				t.Errorf("%s: %s, key in the body %v", r.Path, r.Method, r.Form.Get("key") != "")
+			}
+		}
+	}
+	if gets != 2 || posts < 6 {
+		t.Errorf("%d GETs and %d POSTs to Steam", gets, posts)
 	}
 	if !strings.Contains(h.stderr.String(), alphaID) {
 		t.Error("the service log does not name the account that was left")

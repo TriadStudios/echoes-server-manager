@@ -24,6 +24,9 @@ const (
 	CodeKeyNotSet = "steam_api_key_not_set"
 	// CodeAppIDNotSet: steam_app_id is not set in esm.json.
 	CodeAppIDNotSet = "steam_app_id_not_set"
+	// CodeKeyChanged: the key was set or cleared while a new one was being
+	// checked with Steam; the new one was not stored.
+	CodeKeyChanged = "steam_api_key_changed"
 )
 
 // keyFile is the content of KeyFile.
@@ -67,7 +70,10 @@ type Manager struct {
 	api API
 	log *slog.Logger
 	now func() time.Time
-	mu  sync.Mutex // guards KeyFile
+	mu  sync.Mutex // guards KeyFile and gen
+	// gen counts the changes of KeyFile (a set or a clear), so that a set
+	// whose check with Steam overlapped another change stores nothing.
+	gen uint64
 }
 
 // New returns a Manager.
@@ -111,12 +117,17 @@ func (m *Manager) Status() (KeyStatus, error) {
 
 // SetKey checks key with one call to Steam (GetAccountList) and keeps it
 // when Steam takes it. A key Steam refuses is not kept (CodeKeyRefused), and
-// neither is one that cannot be checked (CodeFailed). The key is never
-// repeated.
+// neither is one that cannot be checked (CodeFailed). The check is made
+// without the lock; when the key was set or cleared meanwhile, nothing is
+// stored (CodeKeyChanged), so that a clear made during the check is never
+// undone by it. The key is never repeated.
 func (m *Manager) SetKey(ctx context.Context, key string) (KeyStatus, error) {
 	if err := CheckKey(key); err != nil {
 		return KeyStatus{}, err
 	}
+	m.mu.Lock()
+	gen := m.gen
+	m.mu.Unlock()
 	list, err := m.api.GetAccountList(ctx, key)
 	if err != nil {
 		m.log.Warn("the Steam Web API key was not set: Steam did not take it", "err", err)
@@ -124,6 +135,11 @@ func (m *Manager) SetKey(ctx context.Context, key string) (KeyStatus, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.gen != gen {
+		return KeyStatus{}, fault.New(fault.Conflict, CodeKeyChanged,
+			"the Steam Web API key was set or cleared while this one was being checked with Steam, so this one was not stored: look at the key's status and set it again if it is still wanted")
+	}
+	m.gen++
 	now := m.now().UTC()
 	k := keyFile{Key: key, SetAt: now, CheckedAt: now}
 	if err := m.st.WriteJSON(KeyFile, k, 0o600); err != nil {
@@ -141,6 +157,7 @@ func (m *Manager) SetKey(ctx context.Context, key string) (KeyStatus, error) {
 func (m *Manager) ClearKey() (KeyStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.gen++
 	if err := m.st.Remove(KeyFile); err != nil {
 		return KeyStatus{}, fault.New(fault.Failed, "steam_api_key_unwritable", "the Steam Web API key file %s cannot be removed", KeyFile)
 	}

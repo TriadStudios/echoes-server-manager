@@ -9,12 +9,14 @@
 // an event, an error or an API answer; ESM only says whether one is set and
 // when it was last checked.
 //
-// Every call is an HTTPS POST to
-// https://api.steampowered.com/IGameServersService/<Method>/v1/ with a
-// form-encoded body that holds the key, never the query string: no URL ESM
-// builds holds the key, so no error that repeats a URL can carry it. Steam's
-// Web API overview says that its service interfaces take POST as well,
-// GetAccountList included (documented as GET). Steam answers
+// The calls go to https://api.steampowered.com/IGameServersService/<Method>/v1/
+// and never put the key in a URL, so no error that repeats a URL can carry
+// it. CreateAccount, ResetLoginToken and DeleteAccount are HTTPS POSTs with
+// a form-encoded body that holds the key and the call's fields.
+// GetAccountList is an HTTPS GET with no body and nothing in the query: its
+// key goes in the x-webapi-key request header. Steam answers a POST to
+// GetAccountList with 405 (seen with a real key, 2026-12-13), while a GET
+// with the key in that header lists the accounts. Steam answers
 // {"response": {...}}; an answer that is not 200, says in its X-eresult
 // header that the call did not work (any result but 1), has no "response"
 // object, or lacks a field the call needs is an error. Answers are read up to
@@ -131,12 +133,12 @@ func (c *Client) CreateAccount(ctx context.Context, key string, appID uint32, me
 		LoginToken string  `json:"login_token"`
 	}
 	form := url.Values{"appid": {strconv.FormatUint(uint64(appID), 10)}, "memo": {memo}}
-	h, err := c.call(ctx, "CreateAccount", key, form, &out)
+	h, err := c.call(ctx, http.MethodPost, "CreateAccount", key, form, &out)
 	if err != nil {
 		return "", "", err
 	}
 	if out.SteamID == "" || !tokenShape(out.LoginToken) {
-		return "", "", missing("CreateAccount", "a Steam id and a login token", h)
+		return "", "", missing("CreateAccount", "a Steam id and a login token", h, key)
 	}
 	return string(out.SteamID), out.LoginToken, nil
 }
@@ -149,12 +151,12 @@ func (c *Client) ResetLoginToken(ctx context.Context, key, id string) (string, e
 	var out struct {
 		LoginToken string `json:"login_token"`
 	}
-	h, err := c.call(ctx, "ResetLoginToken", key, url.Values{"steamid": {id}}, &out)
+	h, err := c.call(ctx, http.MethodPost, "ResetLoginToken", key, url.Values{"steamid": {id}}, &out)
 	if err != nil {
 		return "", err
 	}
 	if !tokenShape(out.LoginToken) {
-		return "", missing("ResetLoginToken", "a login token", h)
+		return "", missing("ResetLoginToken", "a login token", h, key)
 	}
 	return out.LoginToken, nil
 }
@@ -165,12 +167,13 @@ func (c *Client) DeleteAccount(ctx context.Context, key, id string) error {
 	if !ValidSteamID(id) {
 		return fault.Invalidf("%q is not a Steam id", id)
 	}
-	_, err := c.call(ctx, "DeleteAccount", key, url.Values{"steamid": {id}}, &struct{}{})
+	_, err := c.call(ctx, http.MethodPost, "DeleteAccount", key, url.Values{"steamid": {id}}, &struct{}{})
 	return err
 }
 
-// GetAccountList calls IGameServersService/GetAccountList. A response
-// without a server list is an account with none.
+// GetAccountList calls IGameServersService/GetAccountList, a GET (Steam
+// refuses a POST to it with 405). A response without a server list is an
+// account with none.
 func (c *Client) GetAccountList(ctx context.Context, key string) ([]Account, error) {
 	var out struct {
 		Servers []struct {
@@ -183,7 +186,7 @@ func (c *Client) GetAccountList(ctx context.Context, key string) ([]Account, err
 			LastLogon  int64   `json:"rt_last_logon"`
 		} `json:"servers"`
 	}
-	if _, err := c.call(ctx, "GetAccountList", key, url.Values{}, &out); err != nil {
+	if _, err := c.call(ctx, http.MethodGet, "GetAccountList", key, nil, &out); err != nil {
 		return nil, err
 	}
 	list := make([]Account, 0, len(out.Servers))
@@ -197,22 +200,45 @@ func (c *Client) GetAccountList(ctx context.Context, key string) ([]Account, err
 	return list, nil
 }
 
-// call posts form, with the key, to the method and decodes the inside of
-// the answer's "response" object into out. It returns the answer's headers.
-// Its errors never hold the key, the form or any of the answer.
-func (c *Client) call(ctx context.Context, method, key string, form url.Values, out any) (http.Header, error) {
+// KeyHeader is the request header that carries the key of a GET.
+const KeyHeader = "x-webapi-key"
+
+// call calls the method with verb and decodes the inside of the answer's
+// "response" object into out. It returns the answer's headers. A POST sends
+// form and the key as its form-encoded body; a GET sends no body, nothing in
+// the query, and the key in KeyHeader (it takes no form). The URL never holds
+// the key. Its errors never hold the key, the form or any of the answer.
+func (c *Client) call(ctx context.Context, verb, method, key string, form url.Values, out any) (http.Header, error) {
 	if err := CheckKey(key); err != nil {
 		return nil, err
 	}
-	body := url.Values{"key": {key}}
-	for k, v := range form {
-		body[k] = v
+	address := c.base + "/IGameServersService/" + method + "/v1/"
+	var req *http.Request
+	var err error
+	switch verb {
+	case http.MethodPost:
+		body := url.Values{"key": {key}}
+		for k, v := range form {
+			body[k] = v
+		}
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, address, strings.NewReader(body.Encode()))
+		if err == nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+	case http.MethodGet:
+		if len(form) > 0 {
+			return nil, failed(method, "a GET takes no fields here", nil)
+		}
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if err == nil {
+			req.Header.Set(KeyHeader, key)
+		}
+	default:
+		return nil, failed(method, "the call cannot be made", nil)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/IGameServersService/"+method+"/v1/", strings.NewReader(body.Encode()))
 	if err != nil {
 		return nil, failed(method, "the call cannot be made", nil)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "esm")
 	resp, err := c.http.Do(req)
@@ -269,9 +295,9 @@ func failed(method, why string, h http.Header, key ...string) error {
 
 // missing is the error of an answer of 200 that lacks what the call
 // needs. Steam answers so when it does not make the account (the result is
-// then in its headers).
-func missing(method, what string, h http.Header) error {
-	return fault.New(fault.Failed, CodeFailed, "Steam's %s answered without %s%s", method, what, detail(h, ""))
+// then in its headers, with key masked).
+func missing(method, what string, h http.Header, key string) error {
+	return fault.New(fault.Failed, CodeFailed, "Steam's %s answered without %s%s", method, what, detail(h, key))
 }
 
 // detail is what Steam's headers say about a call: its result code
@@ -296,24 +322,24 @@ func detail(h http.Header, key string) string {
 	return " (" + strings.Join(parts, ": ") + ")"
 }
 
-// clean keeps the printable ASCII of s, at most 160 characters, with key
-// masked.
+// clean keeps the printable ASCII of s, with key masked, and cuts it to
+// 160 characters. The characters that do not print go first, so a key with
+// control characters between its letters is masked too.
 func clean(s, key string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0x20 && r <= 0x7e {
+			b.WriteRune(r)
+		}
+	}
+	s = b.String()
 	if key != "" {
 		s = strings.ReplaceAll(s, key, "********")
 	}
-	var b strings.Builder
-	for _, r := range s {
-		if r < 0x20 || r > 0x7e {
-			continue
-		}
-		if b.Len() >= 160 {
-			b.WriteString("...")
-			break
-		}
-		b.WriteRune(r)
+	if len(s) > 160 {
+		s = s[:160] + "..."
 	}
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(s)
 }
 
 // steamID is a Steam id in an answer: Steam writes a 64-bit id as a string;

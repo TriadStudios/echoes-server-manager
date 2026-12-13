@@ -19,8 +19,13 @@ import (
 // SteamWeb is a stand-in for Steam's Web API (IGameServersService), served
 // over TLS by an httptest server: the calls ESM makes reach it through the
 // real HTTP client. It takes the key Key and refuses any other with 403,
-// as Steam does. It records every request, so a test can check where the
-// key was sent.
+// as Steam does. Like Steam it answers a call made with the wrong HTTP
+// method with 405 and an HTML page: GetAccountList is a GET, and
+// CreateAccount, ResetLoginToken and DeleteAccount are POSTs (Steam, seen
+// 2026-12-13). It takes the key of a GET from the x-webapi-key header and
+// that of a POST from its form body, and refuses a key in the query string
+// (which Steam would take) with 403, so that a test catches a key put in a
+// URL. It records every request, so a test can check where the key was sent.
 type SteamWeb struct {
 	// URL is its address (https), and Client a client that trusts it.
 	URL    string
@@ -139,15 +144,29 @@ func (s *SteamWeb) serve(w http.ResponseWriter, r *http.Request) {
 	method := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/IGameServersService/"), "/v1/")
 	status := s.fail[method]
 	s.mu.Unlock()
-	if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
-		http.Error(w, "the fake takes form-encoded POSTs only", http.StatusMethodNotAllowed)
+	verb, ok := steamWebVerbs[method]
+	if !ok {
+		http.NotFound(w, r)
 		return
 	}
-	if form.Get("key") != s.Key || r.URL.Query().Has("key") {
+	if r.Method != verb {
+		// Steam answers the wrong method with an HTML page.
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		fmt.Fprintf(w, "<html><head><title>Method Not Allowed</title></head><body><h1>Method Not Allowed</h1>This API must be called with a HTTP %s request</body></html>", verb)
+		return
+	}
+	key, where := form.Get("key"), "<pre>key=</pre> parameter"
+	if verb == http.MethodGet {
+		key, where = r.Header.Get("x-webapi-key"), "x-webapi-key request header value"
+	} else if r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+		key = ""
+	}
+	if key != s.Key || r.URL.Query().Has("key") {
 		// Steam answers a bad key with an HTML page.
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusForbidden)
-		io.WriteString(w, "<html><body>Access is denied. Retrying will not help. Please verify your <pre>key=</pre> parameter.</body></html>")
+		io.WriteString(w, "<html><body>Access is denied. Retrying will not help. Please verify your "+where+".</body></html>")
 		return
 	}
 	if status != 0 {
@@ -175,7 +194,7 @@ func (s *SteamWeb) serve(w http.ResponseWriter, r *http.Request) {
 				"is_deleted": false, "is_expired": false, "rt_last_logon": 0})
 		}
 		s.mu.Unlock()
-		answer(map[string]any{"servers": list, "is_banned": false, "expires": 0, "actor": "76561190000000000"})
+		answer(map[string]any{"servers": list, "is_banned": false, "expires": 0, "actor": "76561190000000000", "last_action_time": 0})
 	case "CreateAccount":
 		app, _ := strconv.ParseUint(form.Get("appid"), 10, 32)
 		if uint32(app) != s.AppID || form.Get("memo") == "" {
@@ -217,4 +236,12 @@ func (s *SteamWeb) serve(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		http.NotFound(w, r)
 	}
+}
+
+// steamWebVerbs is the HTTP method Steam takes for each call.
+var steamWebVerbs = map[string]string{
+	"GetAccountList":  http.MethodGet,
+	"CreateAccount":   http.MethodPost,
+	"ResetLoginToken": http.MethodPost,
+	"DeleteAccount":   http.MethodPost,
 }
