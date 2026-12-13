@@ -26,19 +26,20 @@ const (
 // SecretDelivery is how a server gets its passwords unless its instance
 // says otherwise.
 //
-// THE REAL SERVER DOES NOT SUPPORT THIS YET. Reading its passwords from a
-// per-instance file is a planned item on the game side; until it ships, a
-// real server ignores the secrets file and runs without passwords, and an
-// instance that needs them has to be set to DeliveryCommandLine.
-// UNCONFIRMED: the switch name (SecretsFileSwitch) and the file format
-// (Secrets).
+// The game server reads the file: its source (the DurinnServerSecrets
+// reader of EchoesOfDurinn#571) takes -SecretsFile=<absolute path> and the
+// members of Secrets, and a dedicated server refuses to start on a file it
+// cannot use. A server build from before that ignores the switch and runs
+// without passwords and tokens, which the warning secrets_unconfirmed
+// shows; such a build needs DeliveryCommandLine. No real host has been seen
+// reading the file yet; ESM's tests run a fake server.
 const SecretDelivery = DeliveryFile
 
 // ValidDelivery reports whether d is one of the delivery ways.
 func ValidDelivery(d string) bool { return d == DeliveryFile || d == DeliveryCommandLine }
 
 // SecretsFileSwitch is the command-line switch that names the secrets file:
-// -SecretsFile=<absolute path>. UNCONFIRMED, see SecretDelivery.
+// -SecretsFile=<absolute path> (see SecretDelivery).
 const SecretsFileSwitch = "-SecretsFile"
 
 // SecretsFileName is the name ESM gives the secrets file of an instance.
@@ -72,7 +73,7 @@ const (
 // "server_password", "admin_password", "announcements_token",
 // "problem_report_token" and "steam_login_token", each a string and each
 // left out when it is not set. The file is UTF-8 and ends with a line end.
-// UNCONFIRMED, see SecretDelivery.
+// The game's reader takes these members (see SecretDelivery).
 type Secrets struct {
 	ServerPassword     string `json:"server_password,omitempty"`
 	AdminPassword      string `json:"admin_password,omitempty"`
