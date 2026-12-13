@@ -26,6 +26,10 @@ import (
 // key's own may ever hold it, nor a login token Steam made.
 const sentinelSteamKey = "E2ESENTINELKEY0123456789abcdefAB"
 
+// refusedSteamKey is a key Steam refuses in the tests: it is not kept, and
+// must not be repeated anywhere either.
+const refusedSteamKey = "WRONGKEY0123456789"
+
 // seen collects everything ESM showed during a test, to look for secrets in.
 type seen struct {
 	mu   sync.Mutex
@@ -59,6 +63,9 @@ func noSteamSecretIn(t *testing.T, s *testkit.SteamWeb, what, text string) {
 	if strings.Contains(text, sentinelSteamKey) {
 		t.Errorf("%s holds the Steam Web API key", what)
 	}
+	if strings.Contains(text, refusedSteamKey) {
+		t.Errorf("%s holds the Steam Web API key Steam refused", what)
+	}
 	for _, tok := range s.Tokens() {
 		if strings.Contains(text, tok) {
 			t.Errorf("%s holds a Steam login token", what)
@@ -71,6 +78,12 @@ func noSteamSecretIn(t *testing.T, s *testkit.SteamWeb, what, text string) {
 // root, matched by suffix).
 func scanRoot(t *testing.T, h *harness, s *testkit.SteamWeb, keep ...string) {
 	t.Helper()
+	read := 0
+	defer func() {
+		if read < 5 {
+			t.Errorf("the scan of the root read %d files", read)
+		}
+	}()
 	filepath.WalkDir(h.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
@@ -84,6 +97,7 @@ func scanRoot(t *testing.T, h *harness, s *testkit.SteamWeb, keep ...string) {
 		}
 		b, err := os.ReadFile(p)
 		if err == nil {
+			read++
 			noSteamSecretIn(t, s, "the file "+rel, string(b))
 		}
 		return nil
@@ -160,7 +174,7 @@ func TestOfficialServersWithSteam(t *testing.T) {
 	}
 
 	// A key Steam refuses is not kept; the right one is, and is never shown.
-	if code, out := cli("WRONGKEY0123456789\n", "steam-api-key", "set"); code == 0 || !strings.Contains(out, "Steam refused the Steam Web API key") {
+	if code, out := cli(refusedSteamKey+"\n", "steam-api-key", "set"); code == 0 || !strings.Contains(out, "Steam refused the Steam Web API key") {
 		t.Fatalf("a wrong key: %d %s", code, out)
 	}
 	if code, out := cli(sentinelSteamKey+"\n", "steam-api-key", "set"); code != 0 || !strings.Contains(out, "Steam took the key") {
@@ -209,6 +223,9 @@ func TestOfficialServersWithSteam(t *testing.T) {
 		b, _ := os.ReadFile(h.serverLog("alpha"))
 		return strings.Contains(string(b), "-ClusterId=pve-main")
 	}, "the server was not given its cluster")
+	// While it runs, its token is in its secrets and in the file its server
+	// reads, and nowhere else: not its logs, state or console.
+	scanRoot(t, h, s, "secrets/steam-web-api.json", "instances/alpha/secrets.json", "instances/alpha/run/server-secrets.json")
 
 	// The panel replaces the token; it may not set one itself.
 	var tr instances.SteamTokenResult
