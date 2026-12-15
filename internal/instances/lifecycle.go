@@ -143,7 +143,11 @@ func (m *Manager) launch(ctx context.Context, in *rt, why string, autoRestart bo
 			return nil, fmt.Errorf("keep the previous server log: %w", err)
 		}
 	}
-	if m.st.Exists(consoleFile(cfg.Name)) {
+	// An empty console output is left where it is, for the next server to
+	// append to: the supervisor makes the file before it starts the server,
+	// so a start that failed leaves an empty one, and renaming it would
+	// replace the output of the last run that wrote any.
+	if fi, err := m.st.Stat(consoleFile(cfg.Name)); err == nil && fi.Size() > 0 {
 		if err := m.st.Rename(consoleFile(cfg.Name), previousConsoleFile(cfg.Name)); err != nil {
 			return nil, fmt.Errorf("keep the previous console output: %w", err)
 		}

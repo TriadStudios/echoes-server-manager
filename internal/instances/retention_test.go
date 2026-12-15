@@ -3,6 +3,7 @@ package instances
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/TriadStudios/echoes-server-manager/internal/audit"
+	"github.com/TriadStudios/echoes-server-manager/internal/builds"
 	"github.com/TriadStudios/echoes-server-manager/internal/config"
 	"github.com/TriadStudios/echoes-server-manager/internal/store"
 	"github.com/TriadStudios/echoes-server-manager/internal/testkit"
@@ -594,5 +596,91 @@ func TestConsoleOutputNewAtEveryStart(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.st.Path(), "instances", "alpha", "console.previous.log")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("console.previous.log: %v", err)
+	}
+}
+
+// brokenBuild installs a build whose server cannot be run: its executable
+// is not a program, so every start of it fails after the supervisor made
+// the console output file.
+func (r *rig) brokenBuild(version string) {
+	r.t.Helper()
+	dir := filepath.Join(r.src, version)
+	exes := map[string]string{"linux": "bin/server", "windows": "bin/server.exe"}
+	files := map[string]string{}
+	for _, rel := range exes {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			r.t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("not a program\n"), 0o755); err != nil {
+			r.t.Fatal(err)
+		}
+		sum, err := testkit.FileSHA256(p)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		files[rel] = sum
+	}
+	b, _ := json.Marshal(builds.Manifest{Version: version, Commit: "broken", Channel: "live", DefaultMap: testkit.DefaultMap,
+		Executables: exes, Files: files})
+	if err := os.WriteFile(filepath.Join(dir, builds.ManifestName), b, 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := r.b.Install(context.Background(), dir, ""); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// Starts that fail before the server wrote anything leave the console
+// output of the last run that wrote any where it was: the supervisor makes
+// an empty console.log before it starts the server, and an empty one is
+// not kept as the previous output. The next server appends to it. Here the
+// failed starts are those of two updates to a build that cannot run (an
+// update of a stopped instance starts it once to see it ready, and rolls
+// back when it does not start).
+func TestFailedStartsKeepTheLastConsoleOutput(t *testing.T) {
+	r := newRig(t, nil)
+	r.install(testkit.BuildOptions{Version: "1.0"})
+	r.create("alpha", nil)
+	r.brokenBuild("2.0-broken")
+	ctx := context.Background()
+	if _, err := r.m.Start(ctx, "alpha", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Stop(ctx, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := r.st.OpenAppend(consoleFile("alpha"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("end of the good run\n")
+	f.Close()
+	for i := range 2 {
+		if _, err := r.m.Update(ctx, "alpha", "2.0-broken"); err == nil || !strings.Contains(err.Error(), "rolled back") {
+			t.Fatalf("update %d to a build that cannot run: %v", i+1, err)
+		}
+		if fi, err := r.st.Stat(consoleFile("alpha")); err != nil || fi.Size() != 0 {
+			t.Fatalf("after failed start %d the console output is %v (%v), want there and empty", i+1, fi, err)
+		}
+		prev, err := r.st.ReadFile(previousConsoleFile("alpha"))
+		if err != nil || !bytes.Contains(prev, []byte("end of the good run")) || !bytes.Contains(prev, []byte("Command line: ")) {
+			t.Fatalf("after failed start %d the previous console output is %q (%v), want the good run's", i+1, prev, err)
+		}
+	}
+	// The next good start writes into the empty file and keeps the good
+	// run's output as the previous one.
+	if _, err := r.m.Start(ctx, "alpha", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Stop(ctx, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if prev, err := r.st.ReadFile(previousConsoleFile("alpha")); err != nil || !bytes.Contains(prev, []byte("end of the good run")) {
+		t.Fatalf("after a good start the previous console output is %q (%v)", prev, err)
+	}
+	if cur, err := r.st.ReadFile(consoleFile("alpha")); err != nil || !bytes.Contains(cur, []byte("Command line: ")) ||
+		bytes.Contains(cur, []byte("end of the good run")) {
+		t.Fatalf("the console output of the good start: %q (%v)", cur, err)
 	}
 }
