@@ -482,39 +482,46 @@ func symlinks(t *testing.T) {
 
 // OpenDir walks a path one level at a time, each on a handle of the level
 // before it, and never resolves more than one element. An ancestor of the
-// folder (instances/a of instances/a/logs) swapped for a link that stays
-// inside the root (to backups/, which os.Root would follow) is refused
-// when the swap comes before that level is opened, and changes nothing
-// once it is open: the walk goes on in the folder it holds. The same for
-// an ancestor swapped for another folder (backups/ moved there) once it is
-// looked at. Either way backups/logs is not opened. (A walk that Lstats
+// folder (instances/a of instances/a/logs) swapped for a link (to
+// ../backups, or to the next instance folder, both inside the root, which
+// os.Root follows) or for another folder (backups/ moved there) is refused
+// when the swap comes before that level is opened: at the look (a link),
+// by os.Root itself (a link that leaves the folder held), or by the
+// comparison of the folder opened with the one looked at. A swap once the
+// level is open changes nothing: the walk goes on in the folder it holds.
+// Either way the other folder's logs are not opened. (A walk that Lstats
 // the joined path from the root at every level, then opens the whole path
 // and compares it with the last Lstat, opens backups/logs when the swap
 // comes once the ancestor was looked at.)
 func TestOpenDirWalkHoldsEachLevel(t *testing.T) {
 	cases := []struct {
 		name string
-		// link swaps instances/a for a link to ../backups, otherwise for
-		// the backups folder itself.
-		link bool
-		hook *func(string)
+		// other is the folder (root-relative) that takes the place of
+		// instances/a: through a link with the text link, or moved there
+		// when link is "".
+		other, link string
+		hook        *func(string)
 		// at is the path the hook swaps instances/a at.
-		at      string
-		refused bool
+		at string
+		// refused is the error OpenDir must answer; nil for any error,
+		// and none at all when opens is set: the folder it walked to.
+		refused error
+		opens   bool
 	}{
-		{"link before the ancestor is looked at", true, &testHookInWalk, "instances", true},
-		{"link between the look at the ancestor and its opening", true, &testHookBeforeOpen, "instances/a", true},
-		{"link once the ancestor is open", true, &testHookInWalk, "instances/a", false},
-		{"folder between the look at the ancestor and its opening", false, &testHookBeforeOpen, "instances/a", true},
-		{"folder once the ancestor is open", false, &testHookInWalk, "instances/a", false},
+		{"link before the ancestor is looked at", "backups", "../backups", &testHookInWalk, "instances", ErrNotPlainDir, false},
+		{"link out of the level between the look and the opening", "backups", "../backups", &testHookBeforeOpen, "instances/a", nil, false},
+		{"link in the level between the look and the opening", "instances/b", "b", &testHookBeforeOpen, "instances/a", ErrNotPlainDir, false},
+		{"link once the ancestor is open", "backups", "../backups", &testHookInWalk, "instances/a", nil, true},
+		{"folder between the look and the opening", "backups", "", &testHookBeforeOpen, "instances/a", ErrNotPlainDir, false},
+		{"folder once the ancestor is open", "backups", "", &testHookInWalk, "instances/a", nil, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if c.link {
+			if c.link != "" {
 				symlinks(t)
 			}
 			s := open(t)
-			for _, rel := range []string{"instances/a/logs/old.log", "backups/logs/precious.json"} {
+			for _, rel := range []string{"instances/a/logs/old.log", c.other + "/logs/precious.json"} {
 				if err := s.WriteFile(rel, []byte("x"), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -527,7 +534,7 @@ func TestOpenDirWalkHoldsEachLevel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			backups, err := s.Lstat("backups/logs")
+			other, err := s.Lstat(c.other + "/logs")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -541,10 +548,10 @@ func TestOpenDirWalkHoldsEachLevel(t *testing.T) {
 				if swapErr = os.Rename(a, a+".moved"); swapErr != nil {
 					return
 				}
-				if c.link {
-					swapErr = os.Symlink(filepath.Join("..", "backups"), a)
+				if c.link != "" {
+					swapErr = os.Symlink(filepath.FromSlash(c.link), a)
 				} else {
-					swapErr = os.Rename(filepath.Join(s.Path(), "backups"), a)
+					swapErr = os.Rename(filepath.Join(s.Path(), filepath.FromSlash(c.other)), a)
 				}
 			})
 			r, err := s.OpenDir("instances/a/logs")
@@ -561,13 +568,14 @@ func TestOpenDirWalkHoldsEachLevel(t *testing.T) {
 			if !fired {
 				t.Fatalf("the hook never ran at %s", c.at)
 			}
-			if now, err := os.Lstat(filepath.Join(a, "logs")); err != nil || !os.SameFile(now, backups) {
-				t.Fatalf("instances/a/logs is not backups/logs after the swap: %v", err)
+			if now, err := os.Lstat(filepath.Join(a, "logs")); err != nil || !os.SameFile(now, other) {
+				t.Fatalf("instances/a/logs is not %s/logs after the swap: %v", c.other, err)
 			}
-			if c.refused {
-				if !errors.Is(err, ErrNotPlainDir) {
-					t.Fatalf("OpenDir after the swap: %v, want %v", err, ErrNotPlainDir)
+			if !c.opens {
+				if err == nil || (c.refused != nil && !errors.Is(err, c.refused)) {
+					t.Fatalf("OpenDir after the swap: %v, want %v", err, c.refused)
 				}
+				t.Logf("refused: %v", err)
 				return
 			}
 			if err != nil {
@@ -577,17 +585,17 @@ func TestOpenDirWalkHoldsEachLevel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if os.SameFile(got, backups) {
-				t.Fatal("OpenDir(instances/a/logs) opened backups/logs")
+			if os.SameFile(got, other) {
+				t.Fatalf("OpenDir(instances/a/logs) opened %s/logs", c.other)
 			}
 			if !os.SameFile(got, logs) {
-				t.Fatal("OpenDir(instances/a/logs) opened neither the logs folder it walked to nor backups/logs")
+				t.Fatalf("OpenDir(instances/a/logs) opened neither the logs folder it walked to nor %s/logs", c.other)
 			}
 			if _, err := r.Stat("old.log"); err != nil {
 				t.Errorf("the log in the folder opened: %v", err)
 			}
 			if _, err := r.Stat("precious.json"); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the backup through the folder opened: %v", err)
+				t.Errorf("the other folder's file through the folder opened: %v", err)
 			}
 		})
 	}
