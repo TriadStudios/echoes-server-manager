@@ -108,10 +108,15 @@ return the JSON 404 error.
                                instance.json
       data/                    the server's own folder (-UserDir)
         Saved/SaveGames/...    its world saves (what backups copy)
+        Saved/Logs/            the engine's log folder; the game's chat log
+                               is Chat/chat-<UTC date>.log in it, one a day
+        Saved/Crashes/         crash reports, if the server writes any
       logs/
         server.log             the server log (-abslog), new at every start
         server.previous.log    the log of the start before
-      console.log              the server's stdout and stderr
+      console.log              the server's stdout and stderr, new at
+                               every start
+      console.previous.log     the console output of the start before
       run/
         pid.json               process supervisor record
         state.json             last known state
@@ -158,6 +163,7 @@ are refused, so typos are reported.
 | `steamcmd`             | `<root>/steamcmd/steamcmd.sh` | SteamCMD (`steamcmd.exe` on Windows). A relative path is taken from the root. |
 | `steam_sources`        | (none)            | Steam apps builds come from: `name`, `app_id`, `branch` (empty for the default branch), `executable` (per system, a path inside the app's files), `default_map`, `channel`, `check_every` (default `15m`, `"0"` off, else at least `1m`). See [Builds from Steam](#builds-from-steam). |
 | `keep_steam_builds`    | `3`               | Builds of each Steam source kept, the newest by build id. After each install from a source, its older builds that no instance uses are removed. At least `1`. |
+| `log_retention_days`   | `90`              | Days the logs of game servers are kept: older ones are deleted (see [Log retention](#log-retention)). `0` keeps them for ever; at most `3650`; negative values are refused. Not written to the file unless set. |
 
 ## Instances
 
@@ -1549,6 +1555,59 @@ Scheduled restarts (`schedule.restart_at`) restart running instances at
 the given local times; a time that passes while an instance is stopped is
 skipped.
 
+## Log retention
+
+The logs of a game server hold what its players did and said: the server
+log and the console output can name players and their Steam ids, and the
+game's chat log has every message with its sender. ESM keeps them no
+longer than `log_retention_days` (default 90): when the service starts,
+and then every hour, it deletes every regular file in an instance's log
+locations whose last change (modification time) is older than that.
+
+The log locations of an instance, below `instances/<name>/`:
+
+| Location | What is there |
+|----------|---------------|
+| `logs/` | the server log (`-abslog`) and the one of the start before, the engine's own backups of either, and those set aside (`.unsafe`, see [On the command line](#on-the-command-line-compatibility-mode)) |
+| `data/Saved/Logs/` | the engine's log folder (`-UserDir` puts it there); the game writes its chat log in it, `Chat/chat-<UTC date>.log`, one file a day (game source: `DurinnChatConfig.cpp`, `docs/design/CHAT.md` section 9) |
+| `data/Saved/Crashes/` | crash reports, each with a copy of the server log. A dedicated server runs unattended and the game does not agree to crash uploads, so the engine writes none today; the folder is covered in case a build does |
+| `console.log`, `console.previous.log` | the server's standard output and error (on Linux every log line, a copy of the server log), and the same names with `.unsafe`; by name, nothing else in the instance folder |
+
+Every location is searched to any depth (at most 16 folders down), so the
+chat log's own folder is covered. Nothing else is touched: not the saves
+(`data/Saved/SaveGames/`), the backups, the builds, the settings, the
+secrets, the run folder or the rest of the data folder, and not ESM's own
+files (`audit.log`, the SteamCMD output in `steam-cache/`). ESM's own
+service log goes to standard error, so to the journal under systemd; the
+journal's own retention applies to it. Folders are never removed.
+
+A sweep never follows a link: a log location that is a link, or that has a
+link (or anything but a folder) on the way to it, is skipped and named in
+the service log; a link inside a location is left alone; an instance
+folder that is a link is not swept. Files are removed through an `os.Root`
+opened on their own folder, so nothing outside it is reached by name.
+
+The console output is new at every start, like the server log: the start
+renames `console.log` to `console.previous.log` (replacing the one before),
+so each file holds one start and ages out as a whole. The console tail and
+download show the current start only.
+
+An instance that a life-cycle operation holds (a start, a stop, an update,
+a backup) is left for the next sweep. Folders of instances ESM did not load
+(an unreadable `instance.json`) are swept too.
+
+Each sweep that deleted something says so in the service log (`old logs
+deleted`, per instance: files and bytes) and writes an audit entry by the
+system: action `instance.logs.prune`, actor `system`/`log-retention`, the
+target `<name>: <files> files, <bytes> bytes, older than <days> days`. A
+file that could not be deleted (or a folder that could not be read) is
+warned about and written to the audit log as a failed entry when it first
+shows and whenever it changes, not at every sweep; the sweep tries it
+again every hour. A summary line, `log retention sweep`, ends every sweep:
+at `info` level for the sweep at the start and any that deleted something
+or met a new problem, at `debug` otherwise. With `log_retention_days` set
+to `0` nothing is deleted and the start says retention is off.
+
 ## Jobs
 
 The calls that take long (an update, a backup, a restore, the install of a
@@ -2716,7 +2775,10 @@ fake, and nowhere else.
   with a setting they do not know. Before going back to one with a forced
   self-update, remove the `keep_steam_builds` line, and an
   `update_check_every` line if you added one (it is not written by
-  default; releases before it was added refuse it). In the same way, an
+  default; releases before it was added refuse it), and a
+  `log_retention_days` line if you added one (it is not written by
+  default either). Such a release also does not delete old logs, and it
+  neither shows nor sets aside a `console.previous.log`. In the same way, an
   instance with an announcements, problem report or Steam login token set
   has a `secrets.json` that older releases cannot read (the Steam login
   token: every release before it was added): clear its tokens first
@@ -2737,6 +2799,20 @@ fake, and nowhere else.
 - **A change without `If-Match` is not conditional.** The condition is
   opt-in, so a client that does not send it overwrites as before, and the
   command line sends none.
+- **Logs are judged by their last change.** Log retention deletes a file
+  once its last change is older than `log_retention_days`, so its first
+  lines are older by the time the file spans: a chat file one UTC day, the
+  server log and the console output one start. A server that runs without
+  a restart for longer than the retention keeps older lines in its current
+  server log and console output until it is restarted (`schedule.restart_at`
+  bounds that), and an instance that a long operation holds (an automatic
+  update waiting for its players to leave) is swept once it is free.
+- **The audit log is kept for ever.** It is ESM's record of every change
+  and is not covered by log retention. It holds the IP address of every
+  client that made a call without a valid login that is recorded (a failed
+  login or setup, a refused change, the rate limiter's notes), the names of
+  ESM users, and the person a `site` call says it acts for. These are
+  callers of ESM's API, not players of the game servers.
 - **A stop during a Steam install can take a while.** ESM ends a Steam
   install it is running when it stops, but the copy of the app's files
   into the install work folder only stops between files, so a stop may

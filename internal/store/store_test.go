@@ -291,3 +291,61 @@ func TestCreateAndRename(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// OpenDir opens a real directory inside the root as a root of its own, and
+// refuses one that is a link (or has a link on the way to it, even one
+// that stays inside the root), a file on the way, a missing one, and a
+// path that leaves the root. What is done through the opened root stays
+// inside it.
+func TestOpenDir(t *testing.T) {
+	s := open(t)
+	if err := s.WriteFile("a/b/c/f.log", []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.OpenDir("a/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Stat("c/f.log"); err != nil {
+		t.Errorf("a file in the opened folder: %v", err)
+	}
+	if _, err := r.Stat("../b/c/f.log"); err == nil {
+		t.Error("the opened folder reaches its parent")
+	}
+	r.Close()
+	if _, err := s.OpenDir("a/missing"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing folder: %v", err)
+	}
+	if _, err := s.OpenDir("a/b/c/f.log/x"); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a file on the way: %v", err)
+	}
+	if _, err := s.OpenDir("a/b/c/f.log"); !errors.Is(err, ErrNotPlainDir) {
+		t.Errorf("a file: %v", err)
+	}
+	for _, bad := range []string{"..", "../x", "/etc", `a\b`} {
+		if r, err := s.OpenDir(bad); err == nil {
+			r.Close()
+			t.Errorf("%q was opened", bad)
+		}
+	}
+	if err := os.Symlink("b", filepath.Join(s.Path(), "a", "inside")); err != nil {
+		t.Skipf("cannot create symlink here: %v", err)
+	}
+	for _, rel := range []string{"a/inside", "a/inside/c"} {
+		if r, err := s.OpenDir(rel); !errors.Is(err, ErrNotPlainDir) {
+			if err == nil {
+				r.Close()
+			}
+			t.Errorf("%s, through a link inside the root: %v", rel, err)
+		}
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(s.Path(), "out")); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.OpenDir("out"); !errors.Is(err, ErrNotPlainDir) {
+		if err == nil {
+			r.Close()
+		}
+		t.Errorf("a link out of the root: %v", err)
+	}
+}

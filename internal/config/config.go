@@ -53,6 +53,12 @@ const (
 	// release server is not asked more often).
 	DefaultUpdateCheckEvery = 5 * time.Minute
 	MinUpdateCheckEvery     = 2 * time.Minute
+	// DefaultLogRetentionDays is how many days the log files of game
+	// servers are kept when log_retention_days is not set, and
+	// MaxLogRetentionDays the most it may be set to (the game's own
+	// LogRetentionDays has the same limit).
+	DefaultLogRetentionDays = 90
+	MaxLogRetentionDays     = 3650
 	// DefaultRootName is the folder under the user's home used when neither
 	// --root nor ESM_ROOT is given. A service install would pass
 	// --root /opt/durinn instead.
@@ -167,6 +173,13 @@ type Config struct {
 	// newest by build id: after an install from a source, its older builds
 	// that no instance uses are removed. At least 1.
 	KeepSteamBuilds int `json:"keep_steam_builds"`
+	// LogRetentionDays is how many days the log files of game servers are
+	// kept: a file in an instance's log folders whose last change is older
+	// than that is deleted (see instances, retention.go). 0 keeps them for
+	// ever; at most MaxLogRetentionDays. Unset, DefaultLogRetentionDays
+	// applies and it is not written to the file, so an older ESM still
+	// reads the file.
+	LogRetentionDays *int `json:"log_retention_days,omitempty"`
 
 	// Root is the ESM root this config was loaded from. Not stored.
 	Root string `json:"-"`
@@ -268,6 +281,17 @@ func (c *Config) UpdateCheckInterval() time.Duration {
 	return c.UpdateCheckEvery.D()
 }
 
+// LogRetention is how long the log files of game servers are kept: 0 means
+// for ever (log_retention_days is 0), otherwise log_retention_days, or
+// DefaultLogRetentionDays when it is not set, in days of 24 hours.
+func (c *Config) LogRetention() time.Duration {
+	days := DefaultLogRetentionDays
+	if c.LogRetentionDays != nil {
+		days = *c.LogRetentionDays
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
 // DefaultImportDir is the import folder inside the root.
 const DefaultImportDir = "imports"
 
@@ -359,6 +383,9 @@ func (c *Config) Validate() error {
 	}
 	if c.UpdateCheckEvery != nil && c.UpdateCheckEvery.D() < MinUpdateCheckEvery {
 		return errors.New("config: update_check_every must be at least 2m (to stop looking, set update_check to false)")
+	}
+	if d := c.LogRetentionDays; d != nil && (*d < 0 || *d > MaxLogRetentionDays) {
+		return fmt.Errorf("config: log_retention_days must be 0 (keep the logs of game servers for ever) to %d", MaxLogRetentionDays)
 	}
 	if c.SteamAppID != "" && !steamAppIDRe.MatchString(c.SteamAppID) {
 		return errors.New("config: steam_app_id must be the app id's digits (1 to 10 of them)")

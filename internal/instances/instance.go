@@ -1,7 +1,8 @@
 // Package instances owns ESM's game server instances: their settings
 // (instance.json), secrets (secrets.json), ports, life cycle (start, ready
 // detection, stop, crash back-off), updates with rollback, backups and
-// restores, scheduled restarts and backups, and log tails.
+// restores, scheduled restarts and backups, log tails, and the retention
+// of the servers' logs.
 //
 // Layout under the ESM root:
 //
@@ -11,7 +12,11 @@
 //	                                look at it
 //	instances/<name>/secrets.json   server and admin passwords (0600)
 //	instances/<name>/data/          the server's data folder
-//	instances/<name>/console.log    the server's stdout and stderr
+//	instances/<name>/logs/          the server log (new at every start) and
+//	                                the one of the start before
+//	instances/<name>/console.log    the server's stdout and stderr (new at
+//	                                every start; console.previous.log is
+//	                                the one of the start before)
 //	instances/<name>/run/           pid file, state.json and, while a server
 //	                                runs, the secrets file it was started
 //	                                with (0600)

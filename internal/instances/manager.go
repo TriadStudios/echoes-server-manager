@@ -42,6 +42,12 @@ func serverLog(name string) string    { return instDir(name) + "/" + gameserver.
 // one is kept: each start begins a new server log.
 func previousServerLog(name string) string { return instDir(name) + "/logs/server.previous.log" }
 
+// previousConsoleFile is where the console output of the run before the
+// current one is kept: each start begins a new console.log, so that old
+// output ages out with log_retention_days (see retention.go) instead of
+// staying in a file that grows for as long as the instance exists.
+func previousConsoleFile(name string) string { return instDir(name) + "/console.previous.log" }
+
 // runSecretsFile is the secrets file a server is started with (the
 // adapter's format). It is written before each start and removed once the
 // server has stopped.
@@ -65,6 +71,10 @@ type Options struct {
 	WatchInterval time.Duration
 	// SchedulerInterval is how often schedules are checked (default 15s).
 	SchedulerInterval time.Duration
+	// LogSweepInterval is how often the log folders of the instances are
+	// swept of files older than log_retention_days (default an hour); the
+	// first sweep runs when Resume is called. See retention.go.
+	LogSweepInterval time.Duration
 	// ProbeTimeout bounds one query-port probe (default 200ms).
 	ProbeTimeout time.Duration
 	// Now is the clock (default time.Now).
@@ -131,6 +141,12 @@ type Manager struct {
 	closed bool
 	quit   chan struct{}
 	wg     sync.WaitGroup
+
+	// logSweepNotes are the problems the last log retention sweep had, by
+	// instance folder, so the same problem is reported once (see
+	// retainLogs). Guarded by logSweepMu.
+	logSweepMu    sync.Mutex
+	logSweepNotes map[string]string
 }
 
 // rt is the runtime record of one instance.
@@ -244,6 +260,9 @@ func New(opts Options) (*Manager, error) {
 	}
 	if opts.SchedulerInterval <= 0 {
 		opts.SchedulerInterval = 15 * time.Second
+	}
+	if opts.LogSweepInterval <= 0 {
+		opts.LogSweepInterval = DefaultLogSweepInterval
 	}
 	if opts.ProbeTimeout <= 0 {
 		opts.ProbeTimeout = 200 * time.Millisecond
@@ -372,6 +391,9 @@ func (m *Manager) Resume() error {
 	}
 	if m.track() {
 		go m.schedLoop()
+	}
+	if m.track() {
+		go m.logSweepLoop()
 	}
 	return nil
 }

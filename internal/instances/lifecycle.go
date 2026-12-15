@@ -134,10 +134,18 @@ func (m *Manager) launch(ctx context.Context, in *rt, why string, autoRestart bo
 	if err := m.st.WriteFile(runSecretsFile(cfg.Name), given.File(), 0o600); err != nil {
 		return nil, err
 	}
-	// Every start begins a new server log; the last one is kept beside it.
+	// Every start begins a new server log and a new console output; the
+	// last ones are kept beside them. Each file then holds one run, so that
+	// log retention (retention.go), which goes by a file's last change, can
+	// age old output out.
 	if m.st.Exists(serverLog(cfg.Name)) {
 		if err := m.st.Rename(serverLog(cfg.Name), previousServerLog(cfg.Name)); err != nil {
 			return nil, fmt.Errorf("keep the previous server log: %w", err)
+		}
+	}
+	if m.st.Exists(consoleFile(cfg.Name)) {
+		if err := m.st.Rename(consoleFile(cfg.Name), previousConsoleFile(cfg.Name)); err != nil {
+			return nil, fmt.Errorf("keep the previous console output: %w", err)
 		}
 	}
 	if err := m.st.MkdirAll(instDir(cfg.Name)+"/logs", 0o700); err != nil {

@@ -346,6 +346,48 @@ func (s *Store) mkdirAll(p string, perm fs.FileMode) error {
 	return nil
 }
 
+// ErrNotPlainDir is what checkPlainDirs and OpenDir answer for a path with
+// something on the way that is not a real directory.
+var ErrNotPlainDir = errors.New("not a plain directory")
+
+// checkPlainDirs makes sure, through the root, that every directory on the
+// way to dir is a real directory (not a symlink or junction).
+func (s *Store) checkPlainDirs(dir string) error {
+	if dir == "." {
+		return nil
+	}
+	cur := ""
+	for _, part := range strings.Split(dir, string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		fi, err := s.root.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() || fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return fmt.Errorf("%s is %w", filepath.ToSlash(cur), ErrNotPlainDir)
+		}
+	}
+	return nil
+}
+
+// OpenDir opens the directory rel as an os.Root of its own, after checking
+// that rel and every directory on the way to it is a real directory (not a
+// symlink or junction; the answer then matches ErrNotPlainDir). What is
+// done through the returned root stays inside rel: the operating system
+// layer of os.Root refuses ".." and links that leave it. A missing
+// directory answers an error matching fs.ErrNotExist. The caller closes
+// the root.
+func (s *Store) OpenDir(rel string) (*os.Root, error) {
+	p, err := clean(rel)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkPlainDirs(p); err != nil {
+		return nil, err
+	}
+	return s.root.OpenRoot(p)
+}
+
 // Remove removes a file or an empty directory. A missing path is not an error.
 func (s *Store) Remove(rel string) error {
 	p, err := clean(rel)

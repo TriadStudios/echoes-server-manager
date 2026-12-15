@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -17,26 +16,6 @@ import (
 // renameInDir renames oldBase to newBase inside dir (root-relative).
 func (s *Store) renameInDir(dir, oldBase, newBase string) error {
 	return s.renameAt(dir, oldBase, dir, newBase)
-}
-
-// checkPlainDirs makes sure, through the root, that every directory on the
-// way to dir is a real directory (not a symlink or junction).
-func (s *Store) checkPlainDirs(dir string) error {
-	if dir == "." {
-		return nil
-	}
-	cur := ""
-	for _, part := range strings.Split(dir, string(filepath.Separator)) {
-		cur = filepath.Join(cur, part)
-		fi, err := s.root.Lstat(cur)
-		if err != nil {
-			return err
-		}
-		if !fi.IsDir() || fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return fmt.Errorf("%s is not a plain directory", filepath.ToSlash(cur))
-		}
-	}
-	return nil
 }
 
 // renameAt renames oldDir/oldBase to newDir/newBase (directories
