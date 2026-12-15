@@ -210,13 +210,14 @@ func TestPasswordsAreNeverOnTheCommandLine(t *testing.T) {
 }
 
 // rawOutput returns what the server of an instance wrote, as it is on
-// disk: its log and its console output.
+// disk: its log and its console output, of this start and the one before.
 func (r *rig) rawOutput(name string) string {
 	r.t.Helper()
 	previous, _ := r.st.ReadFile(previousServerLog(name))
 	log, _ := r.st.ReadFile(serverLog(name))
+	previousConsole, _ := r.st.ReadFile(previousConsoleFile(name))
 	console, _ := r.st.ReadFile(consoleFile(name))
-	return string(previous) + "\n" + string(log) + "\n" + string(console)
+	return string(previous) + "\n" + string(log) + "\n" + string(previousConsole) + "\n" + string(console)
 }
 
 // has asks the running fake of an instance whether these are its
@@ -245,6 +246,22 @@ func (r *rig) runSecrets(name string) (gameserver.Secrets, bool) {
 		r.t.Fatalf("the secrets file cannot be read back: %v", err)
 	}
 	return s, true
+}
+
+// noPasswordsWritten checks what the server wrote to its logs and its
+// output, which hold the last two starts (each file is kept with the one of
+// the start before): the command line of both is there, with the secrets
+// file switch and no password switch, and no piece of secret is.
+func (r *rig) noPasswordsWritten(name string, secret []string) {
+	r.t.Helper()
+	raw := r.rawOutput(name)
+	if n := strings.Count(raw, "Command line: "); n != 4 {
+		r.t.Fatalf("the server printed its command line %d times, want 4: 2 in its logs and 2 in its output (the last two starts)", n)
+	}
+	if strings.Contains(strings.ToLower(raw), "password") || !strings.Contains(raw, " "+gameserver.SecretsFileSwitch+"=") {
+		r.t.Fatalf("the server's own files show a password switch, or no secrets file switch:\n%s", raw)
+	}
+	noPieces(r.t, "server's own files", raw, secret)
 }
 
 // A server gets its passwords through the secrets file: the file is there,
@@ -304,6 +321,8 @@ func TestSecretsFileLifecycle(t *testing.T) {
 	if got, _ := r.runSecrets("alpha"); got != next || !r.has(v, next) || r.has(v, first) {
 		t.Fatalf("after a restart the server does not have the new passwords: %+v", got)
 	}
+	// What the first two starts wrote, before later starts replace it.
+	r.noPasswordsWritten("alpha", pieces(first.ServerPassword, first.AdminPassword, next.ServerPassword, next.AdminPassword))
 
 	// A crash removes the file; the restart that follows writes it again.
 	pid := r.waitState("alpha", Running, 10*time.Second).PID
@@ -343,15 +362,7 @@ func TestSecretsFileLifecycle(t *testing.T) {
 	// Nothing the server wrote and nothing ESM said has a password: not
 	// masked, but never there.
 	secret := pieces(first.ServerPassword, first.AdminPassword, next.ServerPassword, next.AdminPassword)
-	raw := r.rawOutput("alpha")
-	if strings.Count(raw, "Command line: ") != 6 {
-		t.Fatalf("the server printed its command line %d times, want 2 in its logs (the last two starts) and 4 in its output",
-			strings.Count(raw, "Command line: "))
-	}
-	if strings.Contains(strings.ToLower(raw), "password") || !strings.Contains(raw, " "+gameserver.SecretsFileSwitch+"=") {
-		t.Fatalf("the server's own files show a password switch, or no secrets file switch:\n%s", raw)
-	}
-	noPieces(t, "server's own files", raw, secret)
+	r.noPasswordsWritten("alpha", secret)
 	for _, source := range []string{SourceServer, SourceConsole} {
 		lines, err := r.m.Logs("alpha", source, 1000, true)
 		if err != nil {

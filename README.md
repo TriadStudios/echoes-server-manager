@@ -693,7 +693,14 @@ What a box needs before ESM can run an Echoes of Durinn dedicated server
 - **Saves.** Each instance's server keeps its saves in
   `<root>/instances/<name>/data/Saved/SaveGames/`; backups and restores
   copy that whole folder. Installing or removing a build never touches it.
-  The server log is `<root>/instances/<name>/logs/server.log`.
+  The server log is `<root>/instances/<name>/logs/server.log`, the game's
+  chat log `<root>/instances/<name>/data/Saved/Logs/Chat/chat-<UTC
+  date>.log` (one a day).
+- **Logs are kept 90 days.** ESM deletes the logs of game servers (server
+  log, console output, chat log, crash and problem reports) once their last
+  change is older than `log_retention_days` (default `90`, `0` keeps them
+  for ever), at its start and every hour; see
+  [docs/DESIGN.md](docs/DESIGN.md#log-retention).
 - **Passwords.** The game server reads its passwords and tokens from the
   secrets file ESM writes (`-SecretsFile=`, game source EchoesOfDurinn#571); a server
   build from before that takes them only on its command line, with
@@ -1198,6 +1205,26 @@ More in [docs/DESIGN.md](docs/DESIGN.md#official-instances-and-steam-game-server
   game server on Linux, so a world save is never cut short by ESM.
 - ESM never changes the firewall. It tells you which ports each instance
   uses; opening them is up to you.
+- **Log retention.** The logs of game servers name players and hold their
+  chat. ESM deletes every file in an instance's log folders (`logs/`,
+  `data/Saved/Logs/` with the chat log, `data/Saved/Crashes/`,
+  `data/Saved/Reports/`) and its console output (`console.log`,
+  `console.previous.log`) once its last change is older than
+  `log_retention_days` days: when the service starts and every hour after. Set it in `esm.json`; the default is `90`, `0` keeps
+  the logs for ever, at most `3650`. It never follows a link to another
+  folder (it walks to each log folder one folder at a time, on handles it
+  holds, and opens only the folders it looked at), never removes
+  a folder on Linux, and never touches saves, backups, builds or ESM's
+  `audit.log` (kept for ever; it records the IP address of callers without
+  a valid login) unless another process of its account moves them into a
+  log folder. Each sweep that deleted something is in the service log and the
+  audit log (`instance.logs.prune`). The console output is new at every
+  start, like the server log, so each file holds one start. A file goes
+  the retention after its LAST change, so a line can stay as long as the
+  retention plus the time its file was written to: for official servers,
+  restart them daily (`schedule.restart_at`) and set
+  `"log_retention_days": 88` to keep every line under 90 days. See
+  [docs/DESIGN.md](docs/DESIGN.md#log-retention).
 
 Known limits are listed in [docs/DESIGN.md](docs/DESIGN.md#known-limits).
 

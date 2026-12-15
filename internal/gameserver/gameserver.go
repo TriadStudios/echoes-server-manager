@@ -779,6 +779,38 @@ func DataDirPath(instanceDir string) string {
 	return filepath.Join(instanceDir, DataDirRel)
 }
 
+// LogDirRel is the server's own log folder, as a slash path inside the data
+// folder: the engine's log folder (FPaths::ProjectLogDir(), which
+// UserDirSwitch moves to <data>/Saved/Logs). The server log itself goes to
+// ServerLogRel instead (LogFileSwitch), but the game writes its chat log
+// here, one file per UTC day: Saved/Logs/Chat/chat-YYYY-MM-DD.log, a line
+// per message with the sender's name and id (the game's
+// DurinnChatConfig.cpp, docs/design/CHAT.md section 9). CONFIRMED from the
+// game's and the engine's source (Paths.cpp: ProjectSavedDir is
+// <UserDir>/Saved/, ProjectLogDir its Logs/); not yet seen on a real host.
+// Every file below it is a log: log retention (instances) deletes the old
+// ones.
+const LogDirRel = "Saved/Logs"
+
+// CrashDirRel is where the engine writes crash and ensure reports, as a
+// slash path inside the data folder. Each report folder holds a copy of
+// the server log (UnixPlatformCrashContext.cpp). A dedicated server runs
+// unattended and the game does not agree to crash uploads, so today the
+// engine skips the reports and writes nothing here; log retention covers
+// the folder in case a build ever does write them.
+const CrashDirRel = "Saved/Crashes"
+
+// ReportDirRel is where the game keeps the problem reports it files, as a
+// slash path inside the data folder: Saved/Reports/<UTC time>/ with
+// report.json (the player's id and Steam id, their position) and
+// log_tail.txt (the last 300 lines of the log), kept after they are sent
+// (the game's DurinnProblemReportSubsystem.cpp GetReportsRoot,
+// docs/design/PROBLEM-REPORTS.md sections 3 and 10: a dedicated server
+// can file one, without a screenshot). The game's commands that file one
+// run on a player's machine, so a server writes none today; log retention
+// covers the folder in case one does.
+const ReportDirRel = "Saved/Reports"
+
 // StatusFileRel is the status file inside the data folder.
 // UNCONFIRMED: the real server writes no status file today; ESM then
 // relies on the ready log line and the query port.

@@ -346,6 +346,177 @@ func (s *Store) mkdirAll(p string, perm fs.FileMode) error {
 	return nil
 }
 
+// ErrNotPlainDir is what OpenDir and OpenSubdir answer for a directory, or
+// something on the way to it, that is not a real directory (a symlink, a
+// junction, a file), or that was swapped for something else while it was
+// opened.
+var ErrNotPlainDir = errors.New("not a plain directory")
+
+// ErrChanged is what RemoveRegular answers when the entry is no longer the
+// regular file it was asked to remove.
+var ErrChanged = errors.New("changed since it was looked at")
+
+// Test hooks, set by tests only: testHookBeforeOpen runs between the Lstat
+// of a directory and its opening (every level of OpenDir, and OpenSubdir),
+// with the root-relative slash path of the directory; testHookInWalk
+// between two levels of OpenDir, once a level is open and before the next
+// is looked at, with the slash path open so far; testHookBeforeUnlink
+// between RemoveRegular's last look and the removal.
+var testHookBeforeOpen, testHookInWalk, testHookBeforeUnlink func(name string)
+
+// OpenDir opens the directory rel as an os.Root of its own, if rel and
+// every directory on the way to it is a real directory (not a symlink or
+// junction, not a file; the answer then matches ErrNotPlainDir). What is
+// done through the returned root stays inside that directory: the
+// operating system layer of os.Root refuses ".." and links that leave it.
+// A missing directory answers an error matching fs.ErrNotExist. The caller
+// closes the root.
+//
+// The path is walked one element at a time, each on a handle of the
+// directory before it, starting at the store's root: an element is looked
+// at with Lstat in the directory held, opened from that same handle, and
+// the directory opened is compared with the one looked at (os.SameFile).
+// No path of more than one element is resolved, so every directory opened
+// is the real directory that was looked at in the directory held. One
+// swapped between the look and the opening for another directory, or for
+// a link that leads anywhere else, is refused (os.Root follows a link that
+// stays inside the directory held and refuses one that leaves it; only a
+// link back to the very directory looked at, moved aside, gets through,
+// and opens that directory). A link put on the way after a level is open
+// is not used: the walk goes on in the directory it holds. What is
+// returned is the directory that was at rel when the walk passed each
+// level; a directory moved away after the walk passed it is still the one
+// used, under its new name.
+func (s *Store) OpenDir(rel string) (*os.Root, error) {
+	p, err := clean(rel)
+	if err != nil {
+		return nil, err
+	}
+	if p == "." {
+		return s.root.OpenRoot(".")
+	}
+	cur := s.root
+	done := ""
+	for i, elem := range strings.Split(filepath.ToSlash(p), "/") {
+		if i > 0 && testHookInWalk != nil {
+			testHookInWalk(done)
+		}
+		done = path.Join(done, elem)
+		next, err := openPlainChild(cur, elem, done)
+		if cur != s.root {
+			cur.Close()
+		}
+		if err != nil {
+			return nil, err
+		}
+		cur = next
+	}
+	return cur, nil
+}
+
+// OpenSubdir opens the directory name (one path element) of r as an
+// os.Root of its own, if it is still the directory want (what r.Lstat said
+// of it): a directory swapped for a link, or for another directory, since
+// then is refused as ErrNotPlainDir. The caller closes the root.
+func OpenSubdir(r *os.Root, name string, want fs.FileInfo) (*os.Root, error) {
+	if !oneElement(name) {
+		return nil, fmt.Errorf("store: invalid name %q", name)
+	}
+	return openChild(r, name, name, want)
+}
+
+// oneElement reports whether name is a single path element: not empty,
+// "." or "..", and without a path separator of the system (a slash, and
+// on Windows a backslash too; elsewhere a backslash is an ordinary
+// character of a name, and a folder or file so named is swept like any).
+func oneElement(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsFunc(name, func(c rune) bool { return c < 0x80 && os.IsPathSeparator(uint8(c)) })
+}
+
+// openPlainChild looks at the entry elem (one path element) of r with
+// Lstat and opens it as a root of its own (openChild). shown is the path
+// errors name it by.
+func openPlainChild(r *os.Root, elem, shown string) (*os.Root, error) {
+	if !oneElement(elem) {
+		return nil, fmt.Errorf("store: invalid path element %q in %s", elem, shown)
+	}
+	want, err := r.Lstat(elem)
+	if err != nil {
+		return nil, renamed(err, shown)
+	}
+	return openChild(r, elem, shown, want)
+}
+
+// openChild opens the entry elem (one path element) of r as a root of its
+// own if want, what r.Lstat said of it, is a real directory and the
+// directory opened is that one.
+func openChild(r *os.Root, elem, shown string, want fs.FileInfo) (*os.Root, error) {
+	if !want.IsDir() || want.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+		return nil, fmt.Errorf("%s is %w", shown, ErrNotPlainDir)
+	}
+	if testHookBeforeOpen != nil {
+		testHookBeforeOpen(shown)
+	}
+	sub, err := r.OpenRoot(elem)
+	if err != nil {
+		return nil, renamed(err, shown)
+	}
+	got, err := sub.Stat(".")
+	if err != nil {
+		sub.Close()
+		return nil, renamed(err, shown)
+	}
+	if !os.SameFile(want, got) {
+		sub.Close()
+		return nil, fmt.Errorf("%s changed while it was opened: it is %w", shown, ErrNotPlainDir)
+	}
+	return sub, nil
+}
+
+// renamed gives a path error the root-relative path it is about, for
+// errors that were made with one element of it.
+func renamed(err error, shown string) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return &fs.PathError{Op: pe.Op, Path: shown, Err: pe.Err}
+	}
+	return err
+}
+
+// RemoveRegular removes the entry name (one path element) of r if it is
+// still the regular file want (what r.Lstat said of it), with the same
+// size and last change; otherwise it answers ErrChanged and removes
+// nothing (a file written to since it was looked at is not judged by the
+// old look). A missing entry answers an error matching fs.ErrNotExist.
+//
+// On Linux the removal is an unlinkat on a handle of r's directory
+// without AT_REMOVEDIR, which never removes a directory: a file swapped
+// for a directory after the check stays. What can still happen there, by a
+// process of the same account in the moment between the check and the
+// removal, is that a file or link put in the entry's place is removed
+// instead; never a directory and never anything outside r (a link is
+// removed itself, not what it points to). Elsewhere (development systems)
+// os.Root.Remove is used, which in that moment would also remove an empty
+// directory put there.
+func RemoveRegular(r *os.Root, name string, want fs.FileInfo) error {
+	if !oneElement(name) {
+		return fmt.Errorf("store: invalid name %q", name)
+	}
+	now, err := r.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !want.Mode().IsRegular() || !now.Mode().IsRegular() || !os.SameFile(want, now) ||
+		now.Size() != want.Size() || !now.ModTime().Equal(want.ModTime()) {
+		return fmt.Errorf("%s %w", name, ErrChanged)
+	}
+	if testHookBeforeUnlink != nil {
+		testHookBeforeUnlink(name)
+	}
+	return unlinkFile(r, name)
+}
+
 // Remove removes a file or an empty directory. A missing path is not an error.
 func (s *Store) Remove(rel string) error {
 	p, err := clean(rel)

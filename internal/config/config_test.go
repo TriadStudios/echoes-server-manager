@@ -245,6 +245,75 @@ func TestImportDir(t *testing.T) {
 	}
 }
 
+// log_retention_days is how long the logs of game servers are kept: 90 days
+// when it is not set (and then it is not written to the file, so an older
+// ESM still reads it), 0 for ever, at most 3650 days; anything else is
+// refused.
+func TestLogRetentionDays(t *testing.T) {
+	st := openStore(t)
+	cfg, _, err := Load(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LogRetentionDays != nil || cfg.LogRetention() != 90*24*time.Hour || DefaultLogRetentionDays != 90 {
+		t.Fatalf("default: %v %s", cfg.LogRetentionDays, cfg.LogRetention())
+	}
+	if b, _ := st.ReadFile(FileName); strings.Contains(string(b), "log_retention") {
+		t.Fatalf("the default file names log_retention_days:\n%s", b)
+	}
+	for body, want := range map[string]time.Duration{
+		`{}`:                          90 * 24 * time.Hour,
+		`{"log_retention_days":null}`: 90 * 24 * time.Hour,
+		`{"log_retention_days":0}`:    0,
+		`{"log_retention_days":1}`:    24 * time.Hour,
+		`{"log_retention_days":30}`:   30 * 24 * time.Hour,
+		`{"log_retention_days":3650}`: 3650 * 24 * time.Hour,
+	} {
+		st := openStore(t)
+		if err := st.WriteFile(FileName, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := Load(st)
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if got := cfg.LogRetention(); got != want {
+			t.Errorf("%s: %s, want %s", body, got, want)
+		}
+		// Peek (doctor, the command line) reads it the same way.
+		if peeked, _, err := Peek(st.Path()); err != nil || peeked.LogRetention() != want {
+			t.Errorf("%s: peek %v %v", body, peeked, err)
+		}
+	}
+	// A config that sets it keeps it when it is written, 0 included.
+	cfg = Defaults(t.TempDir())
+	zero := 0
+	cfg.LogRetentionDays = &zero
+	st = openStore(t)
+	if err := Save(st, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := st.ReadFile(FileName); !strings.Contains(string(b), `"log_retention_days": 0`) {
+		t.Fatalf("a set 0 was not written:\n%s", b)
+	}
+	for _, body := range []string{
+		`{"log_retention_days":-1}`,
+		`{"log_retention_days":3651}`,
+		`{"log_retention_days":1e9}`,
+		`{"log_retention_days":1.5}`,
+		`{"log_retention_days":"90"}`,
+		`{"log_retention_days":"90d"}`,
+	} {
+		st := openStore(t)
+		if err := st.WriteFile(FileName, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := Load(st); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
+}
+
 // update_check_every sets how often the service looks for a newer ESM
 // release: 5 minutes when it is not set (and then it is not written to the
 // file, so an older ESM still reads it), a duration string or a number of

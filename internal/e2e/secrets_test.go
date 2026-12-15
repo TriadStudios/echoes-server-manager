@@ -358,13 +358,14 @@ func (h *harness) runSecrets(name string) (gameserver.Secrets, error) {
 }
 
 // rawOutput returns what the server of an instance wrote, as it is on
-// disk: its log and its console output.
+// disk: its log and its console output, of this start and the one before.
 func (h *harness) rawOutput(name string) string {
 	h.t.Helper()
 	previous, _ := os.ReadFile(filepath.Join(h.instDir(name), "logs", "server.previous.log"))
 	log, _ := os.ReadFile(h.serverLog(name))
+	previousConsole, _ := os.ReadFile(filepath.Join(h.root, "instances", name, "console.previous.log"))
 	console, _ := os.ReadFile(filepath.Join(h.root, "instances", name, "console.log"))
-	return string(previous) + "\n" + string(log) + "\n" + string(console)
+	return string(previous) + "\n" + string(log) + "\n" + string(previousConsole) + "\n" + string(console)
 }
 
 // serverHas asks the running fake of an instance whether these are its

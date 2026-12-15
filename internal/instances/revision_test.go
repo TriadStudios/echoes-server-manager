@@ -348,8 +348,11 @@ func TestInstanceFolderIsReadByTheReleaseBefore(t *testing.T) {
 		t.Fatalf("after an automatic update, read as the release before reads it: %+v", in)
 	}
 
-	// The folder: the files the release before knows, and the revision.
-	known := []string{"instance.json", "revision", "secrets.json", "data", "run", "logs", "console.log"}
+	// The folder: the files the release before knows, the revision, and
+	// console.previous.log, which the release before never opens (it reads
+	// the console output by the name console.log alone, and deletes an
+	// instance by removing its whole folder).
+	known := []string{"instance.json", "revision", "secrets.json", "data", "run", "logs", "console.log", "console.previous.log"}
 	entries, err := r.st.ReadDir(instDir("alpha"))
 	if err != nil {
 		t.Fatal(err)
