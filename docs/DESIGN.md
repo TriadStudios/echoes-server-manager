@@ -1587,20 +1587,33 @@ journal's own retention applies to it. Folders are never removed.
 A sweep never follows a link: a log location that is a link, or that has a
 link (or anything but a folder) on the way to it, is skipped and named in
 the service log; a link inside a location is left alone; an instance
-folder that is a link is not swept. Files are removed through an `os.Root`
-opened on their own folder, so nothing outside it is reached by name. Each
-check is made again where it could be undone in between: a folder that
-is opened is compared with the one that was checked (`os.Root` follows a
-link that stays inside the root, so a folder swapped for one in between
-would otherwise be swept), and a file is looked at again right before it
-is removed. On Linux the removal (`unlinkat` without `AT_REMOVEDIR`)
-cannot remove a folder at all. What is left: a process of the ESM account
-that replaces an old log file by another file or a link in the moment
-between that last look and the removal has that removed instead (a link
-itself, never what it points to); never a folder, never anything outside
-the log folder. The game servers run as that account anyway. Outside
-Linux (development systems) an empty folder put there in that moment
-would be removed too.
+folder that is a link is not swept (and when the `instances` folder itself
+is not a plain folder, none is, with a warning).
+
+That holds while the folders change under a sweep too. A location is
+reached from ESM's root one folder at a time: each folder is looked at
+(`lstat`) in the folder before it, opened from a handle on that folder,
+and compared with what was looked at; no path of more than one folder is
+resolved. So a link is not followed whenever it is put there: one there
+when its folder is looked at is skipped, one put there between the look
+and the opening is refused (`os.Root` follows a link that stays inside
+the root, so the folder opened would not be the one looked at), and one
+put there later is not used, as the sweep goes on in the folder it holds.
+The folders below a location are opened the same way. A file is removed
+through a handle on its own folder after a last look right before the
+removal, and left for the next sweep if it is no longer the same regular
+file with the same size and last change. On Linux the removal (`unlinkat`
+without `AT_REMOVEDIR`) cannot remove a folder at all.
+
+What is left, all of it the doing of a process of the ESM account (the
+account the game servers run as, which could delete those files itself):
+a real folder moved to a log location is swept like the one that was
+there, and a folder moved away after the sweep passed it is still swept
+under its new name; an old log file replaced by another file or a link in
+the moment between the last look and the removal has that removed instead
+(a link itself, never what it points to), never a folder and never an
+entry of another folder. Outside Linux (development systems) an empty
+folder put there in that moment would be removed too.
 
 The console output is new at every start, like the server log: the start
 renames `console.log` to `console.previous.log` (replacing the one before),
@@ -2852,9 +2865,10 @@ fake, and nowhere else.
   longer than the retention plus a day; set `log_retention_days` to the
   promised days minus the restart interval minus one (88 for 90 days with
   daily restarts; see [Log retention](#log-retention)). An instance that a
-  long operation holds (an automatic update waiting for its players to
-  leave) is swept once it is free, and the live log of a server silent for
-  longer than the retention is deleted while the server holds it open.
+  life-cycle operation holds when a sweep comes (a start, a stop, an
+  update, a backup) is swept at the next sweep, an hour later, and the live
+  log of a server silent for longer than the retention is deleted while
+  the server holds it open.
 - **The audit log is kept for ever.** It is ESM's record of every change
   and is not covered by log retention. It holds the IP address of every
   client that made a call without a valid login that is recorded (a failed

@@ -30,21 +30,34 @@ package instances
 // removed. Links are never followed and never removed: a log location that
 // is a link, or has a link or anything but a folder on the way to it, is
 // skipped and named in the service log, a link inside one is left alone,
-// and an instance folder that is a link is not swept at all. Every file is
-// removed through an os.Root opened on its own folder (store.OpenDir,
-// store.OpenSubdir), so nothing outside the folder can be reached by name.
+// and an instance folder that is a link is not swept at all (nor is any,
+// with a warning, when the instances folder itself is not a plain folder).
 //
-// Every check is made again where it could be undone in between: a folder
-// opened is compared with the one checked (a folder swapped for a link
-// that stays inside the root, which os.Root would follow, is refused), and
-// a file is looked at again right before it is removed
+// That holds while the folders change under a sweep too. Every log location
+// is reached from the ESM root one folder at a time: each folder is looked
+// at (Lstat) in the folder before it, opened from a handle on that folder,
+// and compared with what was looked at (store.OpenDir; the folders below a
+// location the same way, store.OpenSubdir). No path of more than one
+// element is resolved, so a link is not followed whenever it is put there:
+// one there when its folder is looked at is skipped, one put there between
+// the look and the opening is refused (os.Root would follow a link that
+// stays inside the root, so the folder opened would not be the one looked
+// at), and one put there later is not used, as the sweep goes on in the
+// folder it holds. Every file is removed through a handle on its own folder
+// after a last look right before the removal: one that is no longer the
+// same regular file with the same size and last change is left
 // (store.RemoveRegular). On Linux the removal itself cannot remove a
-// folder. What is left (store.RemoveRegular): a process of the ESM account
-// that replaces an old log file by another file or a link in the moment
-// between the last look and the removal has that removed instead; never a
-// folder (on Linux; elsewhere an empty one put there in that moment, see
-// store.RemoveRegular), never anything outside the log folder. The game
-// servers run as that account anyway.
+// folder.
+//
+// What is left, all of it the doing of a process of the ESM account (the
+// game servers run as that account, and it could delete those files
+// itself): a real folder moved to a log location is swept like the one
+// that was there, and a folder moved away after the sweep passed it is
+// still swept under its new name; an old log file replaced by another file
+// or a link in the moment between the last look and the removal has that
+// removed instead (a link itself, not what it points to), never a folder
+// (on Linux; elsewhere an empty one put there in that moment, see
+// store.RemoveRegular) and never an entry of another folder.
 //
 // A file is judged by its last change (its modification time) alone. A
 // file that is being written is new by that measure, so a live log is left
@@ -242,11 +255,20 @@ func (m *Manager) sweepLogs(now time.Time, keep time.Duration) []LogSweep {
 		return nil
 	}
 	cutoff := now.Add(-keep)
-	entries, err := m.st.ReadDir(instancesDir)
+	// The instances folder is listed, and each instance folder looked at,
+	// through a handle on it: no path of more than one element is
+	// resolved here (store.OpenDir walks the log locations the same way).
+	dir, err := m.st.OpenDir(instancesDir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			m.log.Warn("log retention: cannot list the instances folder", "err", err)
 		}
+		return nil
+	}
+	defer dir.Close()
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		m.log.Warn("log retention: cannot list the instances folder", "err", err)
 		return nil
 	}
 	var out []LogSweep
@@ -258,7 +280,7 @@ func (m *Manager) sweepLogs(now time.Time, keep time.Duration) []LogSweep {
 		if !ValidName(name) {
 			continue
 		}
-		fi, err := m.st.Lstat(instDir(name))
+		fi, err := dir.Lstat(name)
 		switch {
 		case err != nil:
 		case fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0:

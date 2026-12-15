@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func open(t *testing.T) *Store {
@@ -429,13 +430,28 @@ func TestOpenDirRefusesASwap(t *testing.T) {
 		}
 		t.Fatalf("a subdirectory swapped for another one: %v", err)
 	}
-	if file, err := r.Lstat("Chat.moved/chat.log"); err != nil {
+	if err := s.WriteFile("logs/file.log", []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
-	} else if sub, err := OpenSubdir(r, "Chat.moved/chat.log", file); !errors.Is(err, ErrNotPlainDir) {
+	}
+	if file, err := r.Lstat("file.log"); err != nil {
+		t.Fatal(err)
+	} else if sub, err := OpenSubdir(r, "file.log", file); !errors.Is(err, ErrNotPlainDir) {
 		if err == nil {
 			sub.Close()
 		}
 		t.Fatalf("a file as a subdirectory: %v", err)
+	}
+	// A name of more than one element is refused: OpenSubdir resolves one
+	// element on the handle it is given, nothing more.
+	if moved, err := r.Lstat("Chat.moved"); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, bad := range []string{"", ".", "..", "Chat.moved/", "x/Chat.moved", `x\Chat.moved`} {
+			if sub, err := OpenSubdir(r, bad, moved); err == nil {
+				sub.Close()
+				t.Errorf("OpenSubdir(%q) opened a folder", bad)
+			}
+		}
 	}
 
 	// A link that stays inside the root put in its place.
@@ -452,6 +468,128 @@ func TestOpenDirRefusesASwap(t *testing.T) {
 			r.Close()
 		}
 		t.Fatalf("a directory swapped for a link inside the root: %v", err)
+	}
+}
+
+// symlinks skips the test where symbolic links cannot be made (Windows
+// without the right to make them).
+func symlinks(t *testing.T) {
+	t.Helper()
+	if err := os.Symlink("x", filepath.Join(t.TempDir(), "link")); err != nil {
+		t.Skipf("cannot create symlink here: %v", err)
+	}
+}
+
+// OpenDir walks a path one level at a time, each on a handle of the level
+// before it, and never resolves more than one element. An ancestor of the
+// folder (instances/a of instances/a/logs) swapped for a link that stays
+// inside the root (to backups/, which os.Root would follow) is refused
+// when the swap comes before that level is opened, and changes nothing
+// once it is open: the walk goes on in the folder it holds. The same for
+// an ancestor swapped for another folder (backups/ moved there) once it is
+// looked at. Either way backups/logs is not opened. (A walk that Lstats
+// the joined path from the root at every level, then opens the whole path
+// and compares it with the last Lstat, opens backups/logs when the swap
+// comes once the ancestor was looked at.)
+func TestOpenDirWalkHoldsEachLevel(t *testing.T) {
+	cases := []struct {
+		name string
+		// link swaps instances/a for a link to ../backups, otherwise for
+		// the backups folder itself.
+		link bool
+		hook *func(string)
+		// at is the path the hook swaps instances/a at.
+		at      string
+		refused bool
+	}{
+		{"link before the ancestor is looked at", true, &testHookInWalk, "instances", true},
+		{"link between the look at the ancestor and its opening", true, &testHookBeforeOpen, "instances/a", true},
+		{"link once the ancestor is open", true, &testHookInWalk, "instances/a", false},
+		{"folder between the look at the ancestor and its opening", false, &testHookBeforeOpen, "instances/a", true},
+		{"folder once the ancestor is open", false, &testHookInWalk, "instances/a", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.link {
+				symlinks(t)
+			}
+			s := open(t)
+			for _, rel := range []string{"instances/a/logs/old.log", "backups/logs/precious.json"} {
+				if err := s.WriteFile(rel, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := filepath.Join(s.Path(), "instances", "a")
+			// Looked at through the root: on Windows a FileInfo of os.Stat
+			// reads the file's id by its path only when it is compared,
+			// and the path is gone by then.
+			logs, err := s.Lstat("instances/a/logs")
+			if err != nil {
+				t.Fatal(err)
+			}
+			backups, err := s.Lstat("backups/logs")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fired bool
+			var swapErr error
+			hook(t, c.hook, func(at string) {
+				if fired || at != c.at {
+					return
+				}
+				fired = true
+				if swapErr = os.Rename(a, a+".moved"); swapErr != nil {
+					return
+				}
+				if c.link {
+					swapErr = os.Symlink(filepath.Join("..", "backups"), a)
+				} else {
+					swapErr = os.Rename(filepath.Join(s.Path(), "backups"), a)
+				}
+			})
+			r, err := s.OpenDir("instances/a/logs")
+			*c.hook = nil
+			if r != nil {
+				defer r.Close()
+			}
+			if swapErr != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("the swap cannot be made here (Windows does not rename a folder that is open): %v", swapErr)
+				}
+				t.Fatal(swapErr)
+			}
+			if !fired {
+				t.Fatalf("the hook never ran at %s", c.at)
+			}
+			if now, err := os.Lstat(filepath.Join(a, "logs")); err != nil || !os.SameFile(now, backups) {
+				t.Fatalf("instances/a/logs is not backups/logs after the swap: %v", err)
+			}
+			if c.refused {
+				if !errors.Is(err, ErrNotPlainDir) {
+					t.Fatalf("OpenDir after the swap: %v, want %v", err, ErrNotPlainDir)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("OpenDir of the folder it holds: %v", err)
+			}
+			got, err := r.Stat(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if os.SameFile(got, backups) {
+				t.Fatal("OpenDir(instances/a/logs) opened backups/logs")
+			}
+			if !os.SameFile(got, logs) {
+				t.Fatal("OpenDir(instances/a/logs) opened neither the logs folder it walked to nor backups/logs")
+			}
+			if _, err := r.Stat("old.log"); err != nil {
+				t.Errorf("the log in the folder opened: %v", err)
+			}
+			if _, err := r.Stat("precious.json"); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the backup through the folder opened: %v", err)
+			}
+		})
 	}
 }
 
@@ -518,6 +656,42 @@ func TestRemoveRegular(t *testing.T) {
 	}
 	if err := RemoveRegular(r, "c.log", dir); !errors.Is(err, ErrChanged) || !s.Exists("logs/c.log") {
 		t.Fatalf("a directory: %v", err)
+	}
+
+	// Written to since it was looked at: the same file, a new size or a new
+	// last change.
+	fi = write("w.log")
+	abs := filepath.Join(s.Path(), "logs", "w.log")
+	f, err := os.OpenFile(abs, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("more")); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := os.Chtimes(abs, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveRegular(r, "w.log", fi); !errors.Is(err, ErrChanged) || !s.Exists("logs/w.log") {
+		t.Fatalf("a file grown since it was looked at: %v", err)
+	}
+	fi, err = r.Lstat("w.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := fi.ModTime().Add(time.Second)
+	if err := os.Chtimes(abs, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveRegular(r, "w.log", fi); !errors.Is(err, ErrChanged) || !s.Exists("logs/w.log") {
+		t.Fatalf("a file changed since it was looked at: %v", err)
+	}
+	if fi, err = r.Lstat("w.log"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveRegular(r, "w.log", fi); err != nil || s.Exists("logs/w.log") {
+		t.Fatalf("the same file looked at again: %v", err)
 	}
 
 	// Replaced by an empty directory after the last look.

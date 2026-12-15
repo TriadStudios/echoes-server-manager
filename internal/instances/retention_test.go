@@ -415,6 +415,35 @@ func TestLogRetentionNeverFollowsLinks(t *testing.T) {
 	}
 }
 
+// An instances folder that is itself a link (here to a folder inside the
+// root, which os.Root would follow) is not listed through: no instance is
+// swept and the service log says why.
+func TestLogRetentionInstancesFolderIsALink(t *testing.T) {
+	now := time.Now()
+	st := retentionRoot(t)
+	aged(t, st, "elsewhere/alpha/logs/server.previous.log", 3, now, 400*day)
+	// The manager starts on a plain instances folder (it lists it through
+	// the root, which refuses a junction), which is then made a link.
+	m, logs := sweeper(t, st, nil)
+	if err := st.Remove("instances"); err != nil {
+		t.Fatal(err)
+	}
+	abs, err := st.Abs("instances")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link(t, "elsewhere", abs, true)
+	if res := m.sweepLogs(now, 90*day); len(res) != 0 {
+		t.Errorf("swept through a link: %+v", res)
+	}
+	if !st.Exists("elsewhere/alpha/logs/server.previous.log") {
+		t.Error("an old log behind the link was deleted")
+	}
+	if !strings.Contains(logs.String(), "cannot list the instances folder") {
+		t.Errorf("no warning in the service log:\n%s", logs.String())
+	}
+}
+
 // The service sweeps once when it starts and then every LogSweepInterval.
 // A sweep that deleted something says so in the service log and writes an
 // audit entry by the system; one that deleted nothing writes none.

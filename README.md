@@ -1211,10 +1211,12 @@ More in [docs/DESIGN.md](docs/DESIGN.md#official-instances-and-steam-game-server
   `data/Saved/Reports/`) and its console output (`console.log`,
   `console.previous.log`) once its last change is older than
   `log_retention_days` days: when the service starts and every hour after. Set it in `esm.json`; the default is `90`, `0` keeps
-  the logs for ever, at most `3650`. It never follows a link, never removes
-  a folder and never touches saves, backups, builds or ESM's `audit.log`
-  (kept for ever; it records the IP address of callers without a valid
-  login). Each sweep that deleted something is in the service log and the
+  the logs for ever, at most `3650`. It never follows a link (it walks to
+  each log folder one folder at a time, on handles it holds), never removes
+  a folder on Linux, and never touches saves, backups, builds or ESM's
+  `audit.log` (kept for ever; it records the IP address of callers without
+  a valid login) unless another process of its account moves them into a
+  log folder. Each sweep that deleted something is in the service log and the
   audit log (`instance.logs.prune`). The console output is new at every
   start, like the server log, so each file holds one start. A file goes
   the retention after its LAST change, so a line can stay as long as the
