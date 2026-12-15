@@ -350,25 +350,41 @@ func (s *Store) mkdirAll(p string, perm fs.FileMode) error {
 // something on the way that is not a real directory.
 var ErrNotPlainDir = errors.New("not a plain directory")
 
+// ErrChanged is what RemoveRegular answers when the entry is no longer the
+// regular file it was asked to remove.
+var ErrChanged = errors.New("changed since it was looked at")
+
 // checkPlainDirs makes sure, through the root, that every directory on the
 // way to dir is a real directory (not a symlink or junction).
 func (s *Store) checkPlainDirs(dir string) error {
+	_, err := s.plainDirs(dir)
+	return err
+}
+
+// plainDirs is checkPlainDirs, and returns what Lstat said of dir itself.
+func (s *Store) plainDirs(dir string) (fs.FileInfo, error) {
 	if dir == "." {
-		return nil
+		return s.root.Lstat(".")
 	}
+	var fi fs.FileInfo
 	cur := ""
 	for _, part := range strings.Split(dir, string(filepath.Separator)) {
 		cur = filepath.Join(cur, part)
-		fi, err := s.root.Lstat(cur)
-		if err != nil {
-			return err
+		var err error
+		if fi, err = s.root.Lstat(cur); err != nil {
+			return nil, err
 		}
 		if !fi.IsDir() || fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return fmt.Errorf("%s is %w", filepath.ToSlash(cur), ErrNotPlainDir)
+			return nil, fmt.Errorf("%s is %w", filepath.ToSlash(cur), ErrNotPlainDir)
 		}
 	}
-	return nil
+	return fi, nil
 }
+
+// testHookBeforeOpen, when set by a test, runs between the check of a
+// directory and its opening (OpenDir, OpenSubdir); testHookBeforeUnlink
+// between RemoveRegular's last check and the removal.
+var testHookBeforeOpen, testHookBeforeUnlink func(name string)
 
 // OpenDir opens the directory rel as an os.Root of its own, after checking
 // that rel and every directory on the way to it is a real directory (not a
@@ -377,15 +393,85 @@ func (s *Store) checkPlainDirs(dir string) error {
 // layer of os.Root refuses ".." and links that leave it. A missing
 // directory answers an error matching fs.ErrNotExist. The caller closes
 // the root.
+//
+// The check and the opening are two steps, and os.Root follows a link
+// that stays inside it, so the directory opened is compared with the one
+// checked (os.SameFile): one swapped for a link, or anything else, in
+// between is refused as ErrNotPlainDir too. From then on the returned root
+// is a handle on that directory, whatever happens to its path.
 func (s *Store) OpenDir(rel string) (*os.Root, error) {
 	p, err := clean(rel)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkPlainDirs(p); err != nil {
+	want, err := s.plainDirs(p)
+	if err != nil {
 		return nil, err
 	}
-	return s.root.OpenRoot(p)
+	return openSame(s.root, p, filepath.ToSlash(p), want)
+}
+
+// OpenSubdir opens the directory name of r as an os.Root of its own, if it
+// is still the directory want (what r.Lstat said of it): a directory
+// swapped for a link, or for another directory, since then is refused as
+// ErrNotPlainDir. The caller closes the root.
+func OpenSubdir(r *os.Root, name string, want fs.FileInfo) (*os.Root, error) {
+	if !want.IsDir() || want.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+		return nil, fmt.Errorf("%s is %w", name, ErrNotPlainDir)
+	}
+	return openSame(r, name, name, want)
+}
+
+// openSame opens p of r as a root and makes sure it is the directory want.
+func openSame(r *os.Root, p, shown string, want fs.FileInfo) (*os.Root, error) {
+	if testHookBeforeOpen != nil {
+		testHookBeforeOpen(shown)
+	}
+	sub, err := r.OpenRoot(p)
+	if err != nil {
+		return nil, err
+	}
+	got, err := sub.Stat(".")
+	if err != nil {
+		sub.Close()
+		return nil, err
+	}
+	if !os.SameFile(want, got) {
+		sub.Close()
+		return nil, fmt.Errorf("%s changed while it was opened: it %w", shown, ErrNotPlainDir)
+	}
+	return sub, nil
+}
+
+// RemoveRegular removes the entry name (one path element) of r if it is
+// still the regular file want (what r.Lstat said of it); otherwise it
+// answers ErrChanged and removes nothing. A missing entry answers an error
+// matching fs.ErrNotExist.
+//
+// On Linux the removal is an unlinkat on a handle of r's directory
+// without AT_REMOVEDIR, which never removes a directory: a file swapped
+// for a directory after the check stays. What can still happen there, by a
+// process of the same account in the moment between the check and the
+// removal, is that a file or link put in the entry's place is removed
+// instead; never a directory and never anything outside r (a link is
+// removed itself, not what it points to). Elsewhere (development systems)
+// os.Root.Remove is used, which in that moment would also remove an empty
+// directory put there.
+func RemoveRegular(r *os.Root, name string, want fs.FileInfo) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("store: invalid name %q", name)
+	}
+	now, err := r.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !want.Mode().IsRegular() || !now.Mode().IsRegular() || !os.SameFile(want, now) {
+		return fmt.Errorf("%s %w", name, ErrChanged)
+	}
+	if testHookBeforeUnlink != nil {
+		testHookBeforeUnlink(name)
+	}
+	return unlinkFile(r, name)
 }
 
 // Remove removes a file or an empty directory. A missing path is not an error.

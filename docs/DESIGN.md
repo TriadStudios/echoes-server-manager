@@ -1588,12 +1588,52 @@ A sweep never follows a link: a log location that is a link, or that has a
 link (or anything but a folder) on the way to it, is skipped and named in
 the service log; a link inside a location is left alone; an instance
 folder that is a link is not swept. Files are removed through an `os.Root`
-opened on their own folder, so nothing outside it is reached by name.
+opened on their own folder, so nothing outside it is reached by name. Each
+check is made again where it could be undone in between: a folder that
+is opened is compared with the one that was checked (`os.Root` follows a
+link that stays inside the root, so a folder swapped for one in between
+would otherwise be swept), and a file is looked at again right before it
+is removed. On Linux the removal (`unlinkat` without `AT_REMOVEDIR`)
+cannot remove a folder at all. What is left: a process of the ESM account
+that replaces an old log file by another file or a link in the moment
+between that last look and the removal has that removed instead (a link
+itself, never what it points to); never a folder, never anything outside
+the log folder. The game servers run as that account anyway. Outside
+Linux (development systems) an empty folder put there in that moment
+would be removed too.
 
 The console output is new at every start, like the server log: the start
 renames `console.log` to `console.previous.log` (replacing the one before),
-so each file holds one start and ages out as a whole. The console tail and
-download show the current start only.
+so each file holds one start and ages out as a whole. An empty
+`console.log` is left where it is instead, for the next server to append
+to: the supervisor makes the file before it starts the server, so a start
+that failed leaves an empty one, and renaming that would replace the
+output of the last run that wrote any. The console tail and download show
+the current start only.
+
+**How long a line is kept.** A file is judged by its last change, and it
+keeps that when a start renames it to `*.previous.log`. So a line is
+deleted at most the retention after the last write to its file, plus up
+to an hour (the sweep): a chat line within the retention plus one day (a
+file holds one UTC day), a line of the server log or the console output
+within the retention plus the time that run lasted. A server that runs
+for weeks without a restart keeps its first lines for the retention plus
+those weeks. A file that is being written is left alone only as long as
+the server wrote to it within the retention: the live log of a server that
+has been silent for longer is deleted like any other, and on Linux the
+server then writes to a file that no longer has a name (the live tail and
+download lose it until the next start).
+
+**Recommended for official servers** (where a promise like "logs are kept
+no longer than 90 days" has to hold): restart them on a schedule
+(`schedule.restart_at`), and set `log_retention_days` to the promised days
+minus the longest time between two restarts in days, minus one for the
+sweep and slack: with a daily restart, `"log_retention_days": 88` keeps
+every line under 90 days. A restart time that passes while the instance is
+stopped is skipped, which is harmless: a stopped server writes nothing. A
+restart that does not happen (a server that does not stop within
+`stop_timeout` is left running) makes that run, and so the time its lines
+are kept, longer; the instance's state says so.
 
 An instance that a life-cycle operation holds (a start, a stop, an update,
 a backup) is left for the next sweep. Folders of instances ESM did not load
@@ -2805,11 +2845,16 @@ fake, and nowhere else.
 - **Logs are judged by their last change.** Log retention deletes a file
   once its last change is older than `log_retention_days`, so its first
   lines are older by the time the file spans: a chat file one UTC day, the
-  server log and the console output one start. A server that runs without
-  a restart for longer than the retention keeps older lines in its current
-  server log and console output until it is restarted (`schedule.restart_at`
-  bounds that), and an instance that a long operation holds (an automatic
-  update waiting for its players to leave) is swept once it is free.
+  server log and the console output one run. A restart does not shorten
+  that: the run's file becomes `*.previous.log` with its last change kept,
+  so its lines stay until the retention after that last write, that is the
+  retention plus the run's length. A server restarted daily keeps no line
+  longer than the retention plus a day; set `log_retention_days` to the
+  promised days minus the restart interval minus one (88 for 90 days with
+  daily restarts; see [Log retention](#log-retention)). An instance that a
+  long operation holds (an automatic update waiting for its players to
+  leave) is swept once it is free, and the live log of a server silent for
+  longer than the retention is deleted while the server holds it open.
 - **The audit log is kept for ever.** It is ESM's record of every change
   and is not covered by log retention. It holds the IP address of every
   client that made a call without a valid login that is recorded (a failed

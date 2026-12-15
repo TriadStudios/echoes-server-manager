@@ -30,15 +30,34 @@ package instances
 // removed. Links are never followed and never removed: a log location that
 // is a link, or has a link or anything but a folder on the way to it, is
 // skipped and named in the service log, a link inside one is left alone,
-// and an instance folder that is a link is not swept at all. Every file is removed through an os.Root opened on its own folder
-// (store.OpenDir), so nothing outside the folder can be reached by name.
+// and an instance folder that is a link is not swept at all. Every file is
+// removed through an os.Root opened on its own folder (store.OpenDir,
+// store.OpenSubdir), so nothing outside the folder can be reached by name.
+//
+// Every check is made again where it could be undone in between: a folder
+// opened is compared with the one checked (a folder swapped for a link
+// that stays inside the root, which os.Root would follow, is refused), and
+// a file is looked at again right before it is removed
+// (store.RemoveRegular). On Linux the removal itself cannot remove a
+// folder. What is left (store.RemoveRegular): a process of the ESM account
+// that replaces an old log file by another file or a link in the moment
+// between the last look and the removal has that removed instead; never a
+// folder (on Linux; elsewhere an empty one put there in that moment, see
+// store.RemoveRegular), never anything outside the log folder. The game
+// servers run as that account anyway.
 //
 // A file is judged by its last change (its modification time) alone. A
 // file that is being written is new by that measure, so a live log is left
-// alone; and a file's first lines are older than its last change by the
-// time it spans (a chat file one UTC day, a server log or console output
-// one start). Instance folders that ESM did not load (an unreadable
-// instance.json) are swept too: their logs are as old as anyone's.
+// alone as long as the server wrote to it within the retention; one that
+// has been silent for longer is deleted like any other, and on Linux the
+// server then goes on writing to a file that no longer has a name (gone
+// with the server's next start). A file's first lines are older than its
+// last change by the time it spans (a chat file one UTC day, a server log
+// or console output one start), and a server log or console output keeps
+// its last change when the next start renames it to *.previous.log: a line
+// is kept up to the retention plus the time its file was written to.
+// Instance folders that ESM did not load (an unreadable instance.json) are
+// swept too: their logs are as old as anyone's.
 
 import (
 	"context"
@@ -324,9 +343,11 @@ func (m *Manager) sweepTree(r *os.Root, cutoff time.Time, depth int, res *LogSwe
 			if depth+1 >= maxLogDepth {
 				continue
 			}
-			sub, err := r.OpenRoot(e.Name())
+			sub, err := store.OpenSubdir(r, e.Name(), fi)
 			if err != nil {
-				res.fail(err)
+				if !errors.Is(err, fs.ErrNotExist) {
+					res.fail(err)
+				}
 				continue
 			}
 			m.sweepTree(sub, cutoff, depth+1, res)
@@ -351,13 +372,15 @@ func (m *Manager) sweepFile(r *os.Root, name string, cutoff time.Time, res *LogS
 }
 
 // removeOld deletes the entry name of the folder r, whose Lstat is fi,
-// when it is a regular file whose last change is before cutoff.
+// when it is a regular file whose last change is before cutoff. An entry
+// that is gone, or is no longer that file, by the time it is removed is
+// left to the next sweep.
 func (m *Manager) removeOld(r *os.Root, name string, fi fs.FileInfo, cutoff time.Time, res *LogSweep) {
 	if !fi.Mode().IsRegular() || !fi.ModTime().Before(cutoff) {
 		return
 	}
-	if err := r.Remove(name); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+	if err := store.RemoveRegular(r, name, fi); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, store.ErrChanged) {
 			res.fail(err)
 		}
 		return

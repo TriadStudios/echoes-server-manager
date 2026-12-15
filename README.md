@@ -1216,7 +1216,11 @@ More in [docs/DESIGN.md](docs/DESIGN.md#official-instances-and-steam-game-server
   (kept for ever; it records the IP address of callers without a valid
   login). Each sweep that deleted something is in the service log and the
   audit log (`instance.logs.prune`). The console output is new at every
-  start, like the server log, so each file holds one start. See
+  start, like the server log, so each file holds one start. A file goes
+  the retention after its LAST change, so a line can stay as long as the
+  retention plus the time its file was written to: for official servers,
+  restart them daily (`schedule.restart_at`) and set
+  `"log_retention_days": 88` to keep every line under 90 days. See
   [docs/DESIGN.md](docs/DESIGN.md#log-retention).
 
 Known limits are listed in [docs/DESIGN.md](docs/DESIGN.md#known-limits).

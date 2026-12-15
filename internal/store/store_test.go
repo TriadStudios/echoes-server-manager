@@ -349,3 +349,212 @@ func TestOpenDir(t *testing.T) {
 		t.Errorf("a link out of the root: %v", err)
 	}
 }
+
+// hook sets one of the test hooks for the length of the test.
+func hook(t *testing.T, h *func(string), f func(string)) {
+	t.Helper()
+	*h = f
+	t.Cleanup(func() { *h = nil })
+}
+
+// rename moves rel to to inside the store's root by path, for a test.
+func (s *Store) testRename(t *testing.T, rel, to string) {
+	t.Helper()
+	if err := os.Rename(filepath.Join(s.Path(), filepath.FromSlash(rel)), filepath.Join(s.Path(), filepath.FromSlash(to))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A directory swapped for another one, or for a link (which os.Root
+// follows while it stays inside the root), between the check and the
+// opening is refused: OpenDir and OpenSubdir open only the directory they
+// checked.
+func TestOpenDirRefusesASwap(t *testing.T) {
+	s := open(t)
+	for _, rel := range []string{"logs/old.log", "backups/save.json"} {
+		if err := s.WriteFile(rel, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := s.OpenDir("logs"); err != nil {
+		t.Fatal(err)
+	} else {
+		r.Close()
+	}
+
+	// Another directory put in its place.
+	hook(t, &testHookBeforeOpen, func(string) {
+		testHookBeforeOpen = nil
+		s.testRename(t, "logs", "logs.moved")
+		s.testRename(t, "backups", "logs")
+	})
+	if r, err := s.OpenDir("logs"); !errors.Is(err, ErrNotPlainDir) {
+		if err == nil {
+			r.Close()
+		}
+		t.Fatalf("a directory swapped for another one: %v", err)
+	}
+	s.testRename(t, "logs", "backups")
+	s.testRename(t, "logs.moved", "logs")
+
+	// The same one level down, through OpenSubdir.
+	if err := s.WriteFile("logs/Chat/chat.log", []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MkdirAll("logs/Other", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.OpenDir("logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	chat, err := r.Lstat("Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub, err := OpenSubdir(r, "Chat", chat); err != nil {
+		t.Fatal(err)
+	} else {
+		sub.Close()
+	}
+	hook(t, &testHookBeforeOpen, func(string) {
+		testHookBeforeOpen = nil
+		s.testRename(t, "logs/Chat", "logs/Chat.moved")
+		s.testRename(t, "logs/Other", "logs/Chat")
+	})
+	if sub, err := OpenSubdir(r, "Chat", chat); !errors.Is(err, ErrNotPlainDir) {
+		if err == nil {
+			sub.Close()
+		}
+		t.Fatalf("a subdirectory swapped for another one: %v", err)
+	}
+	if file, err := r.Lstat("Chat.moved/chat.log"); err != nil {
+		t.Fatal(err)
+	} else if sub, err := OpenSubdir(r, "Chat.moved/chat.log", file); !errors.Is(err, ErrNotPlainDir) {
+		if err == nil {
+			sub.Close()
+		}
+		t.Fatalf("a file as a subdirectory: %v", err)
+	}
+
+	// A link that stays inside the root put in its place.
+	hook(t, &testHookBeforeOpen, func(string) {
+		testHookBeforeOpen = nil
+		s.testRename(t, "logs", "logs.moved")
+		if err := os.Symlink("backups", filepath.Join(s.Path(), "logs")); err != nil {
+			s.testRename(t, "logs.moved", "logs")
+			t.Skipf("cannot create symlink here: %v", err)
+		}
+	})
+	if r, err := s.OpenDir("logs"); !errors.Is(err, ErrNotPlainDir) {
+		if err == nil {
+			r.Close()
+		}
+		t.Fatalf("a directory swapped for a link inside the root: %v", err)
+	}
+}
+
+// RemoveRegular removes only the regular file it was given: not one that
+// has since been replaced by another file or a directory, and, on Linux,
+// not a directory swapped in after its last look either.
+func TestRemoveRegular(t *testing.T) {
+	s := open(t)
+	if err := s.MkdirAll("logs", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.OpenDir("logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	write := func(name string) fs.FileInfo {
+		t.Helper()
+		if err := s.WriteFile("logs/"+name, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := r.Lstat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi
+	}
+
+	fi := write("a.log")
+	if err := RemoveRegular(r, "a.log", fi); err != nil || s.Exists("logs/a.log") {
+		t.Fatalf("a plain removal: %v", err)
+	}
+	if err := RemoveRegular(r, "a.log", fi); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a missing file: %v", err)
+	}
+	for _, bad := range []string{"", ".", "..", "x/a.log", `x\a.log`} {
+		if err := RemoveRegular(r, bad, fi); err == nil || errors.Is(err, ErrChanged) {
+			t.Errorf("name %q: %v", bad, err)
+		}
+	}
+
+	// Replaced by another file, or by a directory, before the call.
+	fi = write("b.log")
+	if err := s.Remove("logs/b.log"); err != nil {
+		t.Fatal(err)
+	}
+	write("b.log")
+	if err := RemoveRegular(r, "b.log", fi); !errors.Is(err, ErrChanged) || !s.Exists("logs/b.log") {
+		t.Fatalf("a file replaced by another: %v", err)
+	}
+	fi = write("c.log")
+	if err := s.Remove("logs/c.log"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MkdirAll("logs/c.log", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveRegular(r, "c.log", fi); !errors.Is(err, ErrChanged) || !s.Exists("logs/c.log") {
+		t.Fatalf("a file replaced by a directory: %v", err)
+	}
+	dir, err := r.Lstat("c.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveRegular(r, "c.log", dir); !errors.Is(err, ErrChanged) || !s.Exists("logs/c.log") {
+		t.Fatalf("a directory: %v", err)
+	}
+
+	// Replaced by an empty directory after the last look.
+	fi = write("d.log")
+	hook(t, &testHookBeforeUnlink, func(name string) {
+		if err := s.Remove("logs/" + name); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MkdirAll("logs/"+name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	})
+	err = RemoveRegular(r, "d.log", fi)
+	if runtime.GOOS == "linux" {
+		if err == nil || !s.Exists("logs/d.log") {
+			t.Fatalf("a directory swapped in after the last look was removed: %v", err)
+		}
+	} else {
+		t.Logf("outside Linux a directory swapped in after the last look is removed (documented): %v, still there: %v", err, s.Exists("logs/d.log"))
+	}
+
+	// A link is not a regular file: never removed by it.
+	testHookBeforeUnlink = nil
+	if err := s.WriteFile("target.log", []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "target.log"), filepath.Join(s.Path(), "logs", "e.log")); err != nil {
+		t.Skipf("cannot create symlink here: %v", err)
+	}
+	link, err := r.Lstat("e.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveRegular(r, "e.log", link); !errors.Is(err, ErrChanged) || !s.Exists("target.log") {
+		t.Fatalf("a link: %v", err)
+	}
+	if _, err := r.Lstat("e.log"); err != nil {
+		t.Fatalf("the link was removed: %v", err)
+	}
+}
