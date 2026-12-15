@@ -1594,11 +1594,14 @@ That holds while the folders change under a sweep too. A location is
 reached from ESM's root one folder at a time: each folder is looked at
 (`lstat`) in the folder before it, opened from a handle on that folder,
 and compared with what was looked at; no path of more than one folder is
-resolved. So a link is not followed whenever it is put there: one there
-when its folder is looked at is skipped, one put there between the look
-and the opening is refused (`os.Root` follows a link that stays inside
-the root, so the folder opened would not be the one looked at), and one
-put there later is not used, as the sweep goes on in the folder it holds.
+resolved. So every folder a sweep opens is the real folder it looked at
+in the folder it held, whenever a link is put there: one there when its
+folder is looked at is skipped; one put there between the look and the
+opening is refused, unless it leads back to the very folder that was
+looked at (moved aside), which is then the folder opened (`os.Root`
+follows a link that stays inside the folder held and refuses one that
+leaves it); and one put there later is not used, as the sweep goes on in
+the folder it holds.
 The folders below a location are opened the same way. A file is removed
 through a handle on its own folder after a last look right before the
 removal, and left for the next sweep if it is no longer the same regular

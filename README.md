@@ -1211,8 +1211,9 @@ More in [docs/DESIGN.md](docs/DESIGN.md#official-instances-and-steam-game-server
   `data/Saved/Reports/`) and its console output (`console.log`,
   `console.previous.log`) once its last change is older than
   `log_retention_days` days: when the service starts and every hour after. Set it in `esm.json`; the default is `90`, `0` keeps
-  the logs for ever, at most `3650`. It never follows a link (it walks to
-  each log folder one folder at a time, on handles it holds), never removes
+  the logs for ever, at most `3650`. It never follows a link to another
+  folder (it walks to each log folder one folder at a time, on handles it
+  holds, and opens only the folders it looked at), never removes
   a folder on Linux, and never touches saves, backups, builds or ESM's
   `audit.log` (kept for ever; it records the IP address of callers without
   a valid login) unless another process of its account moves them into a

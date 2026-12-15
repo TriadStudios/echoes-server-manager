@@ -489,7 +489,9 @@ func symlinks(t *testing.T) {
 // by os.Root itself (a link that leaves the folder held), or by the
 // comparison of the folder opened with the one looked at. A swap once the
 // level is open changes nothing: the walk goes on in the folder it holds.
-// Either way the other folder's logs are not opened. (A walk that Lstats
+// Either way the other folder's logs are not opened. The one link that
+// gets through is one back to the very folder looked at (moved aside): it
+// opens that folder. (A walk that Lstats
 // the joined path from the root at every level, then opens the whole path
 // and compares it with the last Lstat, opens backups/logs when the swap
 // comes once the ancestor was looked at.)
@@ -599,6 +601,50 @@ func TestOpenDirWalkHoldsEachLevel(t *testing.T) {
 			}
 		})
 	}
+
+	// A link put in place of instances/a between the look and the opening
+	// that leads back to instances/a itself, moved aside, is followed by
+	// os.Root and passes the comparison: it is the folder looked at.
+	t.Run("link back to the folder looked at", func(t *testing.T) {
+		symlinks(t)
+		s := open(t)
+		if err := s.WriteFile("instances/a/logs/old.log", []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a := filepath.Join(s.Path(), "instances", "a")
+		logs, err := s.Lstat("instances/a/logs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fired bool
+		var swapErr error
+		hook(t, &testHookBeforeOpen, func(at string) {
+			if fired || at != "instances/a" {
+				return
+			}
+			fired = true
+			if swapErr = os.Rename(a, a+".moved"); swapErr == nil {
+				swapErr = os.Symlink("a.moved", a)
+			}
+		})
+		r, err := s.OpenDir("instances/a/logs")
+		testHookBeforeOpen = nil
+		if r != nil {
+			defer r.Close()
+		}
+		if swapErr != nil || !fired {
+			t.Fatalf("the swap: ran %v, %v", fired, swapErr)
+		}
+		if fi, err := os.Lstat(a); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+			t.Fatalf("instances/a is not a link after the swap: %v", err)
+		}
+		if err != nil {
+			t.Fatalf("OpenDir through a link to the folder it looked at: %v", err)
+		}
+		if got, err := r.Stat("."); err != nil || !os.SameFile(got, logs) {
+			t.Fatalf("OpenDir opened another folder than the one it looked at: %v", err)
+		}
+	})
 }
 
 // RemoveRegular removes only the regular file it was given: not one that

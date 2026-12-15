@@ -38,16 +38,18 @@ package instances
 // at (Lstat) in the folder before it, opened from a handle on that folder,
 // and compared with what was looked at (store.OpenDir; the folders below a
 // location the same way, store.OpenSubdir). No path of more than one
-// element is resolved, so a link is not followed whenever it is put there:
-// one there when its folder is looked at is skipped, one put there between
-// the look and the opening is refused (os.Root would follow a link that
-// stays inside the root, so the folder opened would not be the one looked
-// at), and one put there later is not used, as the sweep goes on in the
-// folder it holds. Every file is removed through a handle on its own folder
-// after a last look right before the removal: one that is no longer the
-// same regular file with the same size and last change is left
-// (store.RemoveRegular). On Linux the removal itself cannot remove a
-// folder.
+// element is resolved, so every folder a sweep opens is the real folder
+// it looked at in the folder it held, whenever a link is put there: one
+// there when its folder is looked at is skipped; one put there between
+// the look and the opening is refused, unless it leads back to the very
+// folder that was looked at (moved aside), which is then the folder
+// opened (os.Root follows a link that stays inside the folder held and
+// refuses one that leaves it); and one put there later is not used, as
+// the sweep goes on in the folder it holds. Every file is removed through
+// a handle on its own folder after a last look right before the removal:
+// one that is no longer the same regular file with the same size and last
+// change is left (store.RemoveRegular). On Linux the removal itself cannot
+// remove a folder.
 //
 // What is left, all of it the doing of a process of the ESM account (the
 // game servers run as that account, and it could delete those files

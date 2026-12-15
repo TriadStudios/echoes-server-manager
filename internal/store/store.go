@@ -375,14 +375,18 @@ var testHookBeforeOpen, testHookInWalk, testHookBeforeUnlink func(name string)
 // The path is walked one element at a time, each on a handle of the
 // directory before it, starting at the store's root: an element is looked
 // at with Lstat in the directory held, opened from that same handle, and
-// the directory opened is compared with the one looked at (os.SameFile),
-// so a directory swapped for a link (which os.Root would follow while it
-// stays inside the root) or for another directory in between is refused.
-// No path of more than one element is resolved, so a link put on the way
-// after a level was checked is never followed either: the walk goes on in
-// the directory it holds. What is returned is the directory that was at
-// rel when the walk passed each level; a directory moved away after the
-// walk passed it is still the one used, under its new name.
+// the directory opened is compared with the one looked at (os.SameFile).
+// No path of more than one element is resolved, so every directory opened
+// is the real directory that was looked at in the directory held. One
+// swapped between the look and the opening for another directory, or for
+// a link that leads anywhere else, is refused (os.Root follows a link that
+// stays inside the directory held and refuses one that leaves it; only a
+// link back to the very directory looked at, moved aside, gets through,
+// and opens that directory). A link put on the way after a level is open
+// is not used: the walk goes on in the directory it holds. What is
+// returned is the directory that was at rel when the walk passed each
+// level; a directory moved away after the walk passed it is still the one
+// used, under its new name.
 func (s *Store) OpenDir(rel string) (*os.Root, error) {
 	p, err := clean(rel)
 	if err != nil {
@@ -421,9 +425,13 @@ func OpenSubdir(r *os.Root, name string, want fs.FileInfo) (*os.Root, error) {
 	return openChild(r, name, name, want)
 }
 
-// oneElement reports whether name is a single path element.
+// oneElement reports whether name is a single path element: not empty,
+// "." or "..", and without a path separator of the system (a slash, and
+// on Windows a backslash too; elsewhere a backslash is an ordinary
+// character of a name, and a folder or file so named is swept like any).
 func oneElement(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsFunc(name, func(c rune) bool { return c < 0x80 && os.IsPathSeparator(uint8(c)) })
 }
 
 // openPlainChild looks at the entry elem (one path element) of r with
