@@ -115,6 +115,8 @@ func TestLogRetentionDeletesOnlyOldLogs(t *testing.T) {
 		"instances/alpha/data/Saved/Logs/Echoes_Of_Durinn_v2.log":            160,
 		"instances/alpha/data/Saved/Logs/a/b/c/deep.log":                     170,
 		"instances/alpha/data/Saved/Crashes/crashinfo-x-pid-1-ab/server.log": 180,
+		"instances/alpha/data/Saved/Reports/20260101-000000/report.json":     185,
+		"instances/alpha/data/Saved/Reports/20260101-000000/log_tail.txt":    186,
 		"instances/alpha/console.log":                                        190,
 		"instances/alpha/console.previous.log":                               200,
 		"instances/alpha/console.log.unsafe":                                 210,
@@ -141,7 +143,6 @@ func TestLogRetentionDeletesOnlyOldLogs(t *testing.T) {
 		"instances/alpha/data/Saved/SaveGames/Durinn/world.json",
 		"instances/alpha/data/Saved/Config/LinuxServer/Game.ini",
 		"instances/alpha/data/Saved/Database/durinn.db",
-		"instances/alpha/data/Saved/Reports/x/report.log",
 		"instances/alpha/data/Logs/not-saved.log",
 		"instances/alpha/logs.log",
 		"instances/orphan/instance.json.bad",
@@ -195,7 +196,8 @@ func TestLogRetentionDeletesOnlyOldLogs(t *testing.T) {
 		}
 	}
 	for _, dir := range []string{"instances/alpha/logs", "instances/alpha/data/Saved/Logs/Chat", "instances/alpha/data/Saved/Logs/a/b/c",
-		"instances/alpha/data/Saved/Crashes/crashinfo-x-pid-1-ab", "instances/orphan/logs"} {
+		"instances/alpha/data/Saved/Crashes/crashinfo-x-pid-1-ab", "instances/alpha/data/Saved/Reports/20260101-000000",
+		"instances/orphan/logs"} {
 		if fi, err := st.Lstat(dir); err != nil || !fi.IsDir() {
 			t.Errorf("the folder %s is gone: %v", dir, err)
 		}
@@ -357,7 +359,7 @@ func TestLogRetentionNeverFollowsLinks(t *testing.T) {
 				return []string{abs(t, st, "instances/beta/data/Saved/SaveGames/Durinn/world.json")}
 			}},
 		{name: "link on the way to a log folder", dir: true, instance: "gamma",
-			skipped: []string{"instances/gamma/data/Saved/Logs", "instances/gamma/data/Saved/Crashes"},
+			skipped: []string{"instances/gamma/data/Saved/Logs", "instances/gamma/data/Saved/Crashes", "instances/gamma/data/Saved/Reports"},
 			make: func(t *testing.T, st *store.Store, outside string) []string {
 				target := filepath.Join(outside, "Saved", "Logs", "Chat", "chat-2020-01-01.log")
 				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {

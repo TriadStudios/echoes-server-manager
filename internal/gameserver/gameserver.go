@@ -800,6 +800,17 @@ const LogDirRel = "Saved/Logs"
 // the folder in case a build ever does write them.
 const CrashDirRel = "Saved/Crashes"
 
+// ReportDirRel is where the game keeps the problem reports it files, as a
+// slash path inside the data folder: Saved/Reports/<UTC time>/ with
+// report.json (the player's id and Steam id, their position) and
+// log_tail.txt (the last 300 lines of the log), kept after they are sent
+// (the game's DurinnProblemReportSubsystem.cpp GetReportsRoot,
+// docs/design/PROBLEM-REPORTS.md sections 3 and 10: a dedicated server
+// can file one, without a screenshot). The game's commands that file one
+// run on a player's machine, so a server writes none today; log retention
+// covers the folder in case one does.
+const ReportDirRel = "Saved/Reports"
+
 // StatusFileRel is the status file inside the data folder.
 // UNCONFIRMED: the real server writes no status file today; ESM then
 // relies on the ready log line and the query port.

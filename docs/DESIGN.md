@@ -111,6 +111,7 @@ return the JSON 404 error.
         Saved/Logs/            the engine's log folder; the game's chat log
                                is Chat/chat-<UTC date>.log in it, one a day
         Saved/Crashes/         crash reports, if the server writes any
+        Saved/Reports/         problem reports the game filed, if any
       logs/
         server.log             the server log (-abslog), new at every start
         server.previous.log    the log of the start before
@@ -904,10 +905,11 @@ client that asks later for remembered events gets the same.
 
 Going back to `file` is refused while the server runs (409
 `instance_running`). With the server stopped, the change first sets the
-output files aside, because they hold the command line: `console.log` and
-the server log get the suffix `.unsafe`, replacing what was set aside
-before. It also replaces the state reason. ESM never shows the files set
-aside; they go when the instance is deleted. From then on the read role
+output files aside, because they hold the command line: the console output
+and the server log, each with the one of the start before, get the suffix
+`.unsafe`, replacing what was set aside before. It also replaces the state
+reason. ESM never shows the files set aside; they go when the instance is
+deleted, or with [log retention](#log-retention). From then on the read role
 sees the instance's output again, and there is no password in it.
 
 The compatibility mode does not make the passwords safe. Whoever can list
@@ -1571,6 +1573,7 @@ The log locations of an instance, below `instances/<name>/`:
 | `logs/` | the server log (`-abslog`) and the one of the start before, the engine's own backups of either, and those set aside (`.unsafe`, see [On the command line](#on-the-command-line-compatibility-mode)) |
 | `data/Saved/Logs/` | the engine's log folder (`-UserDir` puts it there); the game writes its chat log in it, `Chat/chat-<UTC date>.log`, one file a day (game source: `DurinnChatConfig.cpp`, `docs/design/CHAT.md` section 9) |
 | `data/Saved/Crashes/` | crash reports, each with a copy of the server log. A dedicated server runs unattended and the game does not agree to crash uploads, so the engine writes none today; the folder is covered in case a build does |
+| `data/Saved/Reports/` | problem reports the game filed (`<UTC time>/report.json` with the player's id and Steam id, `log_tail.txt` with the last 300 lines of the log), kept after they are sent (game source: `DurinnProblemReportSubsystem.cpp`, `docs/design/PROBLEM-REPORTS.md`). The commands that file one run on a player's machine, so a server writes none today; covered in case one does. A bundle whose `report.json` is deleted before it was sent is marked failed by the game and not sent |
 | `console.log`, `console.previous.log` | the server's standard output and error (on Linux every log line, a copy of the server log), and the same names with `.unsafe`; by name, nothing else in the instance folder |
 
 Every location is searched to any depth (at most 16 folders down), so the

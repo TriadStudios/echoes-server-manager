@@ -18,6 +18,8 @@ package instances
 //	data/Saved/Logs/      the engine's log folder, the game's chat log
 //	                      (Chat/chat-YYYY-MM-DD.log) among it
 //	data/Saved/Crashes/   crash reports, each with a copy of the server log
+//	data/Saved/Reports/   problem reports the game filed, each with the
+//	                      end of the log and the player's Steam id
 //	console.log, console.previous.log and the same with .unsafe
 //	                      the server's stdout and stderr (on Linux a copy
 //	                      of its log), by name: nothing else in the
@@ -66,6 +68,7 @@ func logFolders(name string) []string {
 		instDir(name) + "/logs",
 		dataDir(name) + "/" + gameserver.LogDirRel,
 		dataDir(name) + "/" + gameserver.CrashDirRel,
+		dataDir(name) + "/" + gameserver.ReportDirRel,
 	}
 }
 
