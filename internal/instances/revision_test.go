@@ -309,9 +309,9 @@ func TestInstanceFolderIsReadByTheReleaseBefore(t *testing.T) {
 	}
 
 	more := map[string]string{"HarvestRate": "2", "Banner": "set meanwhile"}
-	if _, _, err := r.m.PatchIf("alpha", PatchRequest{Settings: Settings{DisplayName: ptr("Alpha"), Rules: &more, Cluster: ptr("main"),
+	if _, _, err := r.m.PatchIf("alpha", PatchRequest{ConfirmShareTribes: true, Settings: Settings{DisplayName: ptr("Alpha"), Rules: &more, Cluster: ptr("main"),
 		Schedule: &Schedule{RestartAt: []string{"04:00"}}, Backup: &BackupPolicy{Every: config.Duration(time.Hour), Keep: 4},
-		Limits: &Limits{MemoryMax: "4G"}, ExtraArgs: &[]string{"-Verbose"}}}, Condition{Revision: 1}); err != nil {
+		Limits: &Limits{MemoryMax: "4G"}, ExtraArgs: &[]string{"-Verbose"}, WeaveData: ptr(true), ShareTribes: ptr(true)}}, Condition{Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
 	in := r.readsLikeTheReleaseBefore("alpha")
@@ -348,11 +348,13 @@ func TestInstanceFolderIsReadByTheReleaseBefore(t *testing.T) {
 		t.Fatalf("after an automatic update, read as the release before reads it: %+v", in)
 	}
 
-	// The folder: the files the release before knows, the revision, and
-	// console.previous.log, which the release before never opens (it reads
-	// the console output by the name console.log alone, and deletes an
-	// instance by removing its whole folder).
-	known := []string{"instance.json", "revision", "secrets.json", "data", "run", "logs", "console.log", "console.previous.log"}
+	// The folder: the files the release before knows, the revision,
+	// weave-data.json (Weave Data, which the release before does not know,
+	// so it starts the server without it) and console.previous.log, which
+	// the release before never opens (it reads the console output by the
+	// name console.log alone, and deletes an instance by removing its whole
+	// folder).
+	known := []string{"instance.json", "revision", "weave-data.json", "secrets.json", "data", "run", "logs", "console.log", "console.previous.log"}
 	entries, err := r.st.ReadDir(instDir("alpha"))
 	if err != nil {
 		t.Fatal(err)
@@ -368,8 +370,12 @@ func TestInstanceFolderIsReadByTheReleaseBefore(t *testing.T) {
 		t.Errorf("the folder of alpha has %v, no revision file", have)
 	}
 	// The one new file is not in a file the release before reads whole.
-	if b, _ := r.st.ReadFile(instFile("alpha")); bytes.Contains(b, []byte("revision")) {
-		t.Errorf("instance.json mentions the revision: %s", b)
+	if b, _ := r.st.ReadFile(instFile("alpha")); bytes.Contains(b, []byte("revision")) || bytes.Contains(b, []byte("weave")) ||
+		bytes.Contains(b, []byte("share_tribes")) {
+		t.Errorf("instance.json mentions the revision or Weave Data: %s", b)
+	}
+	if v, _ := r.m.Get("alpha"); !v.WeaveData || !v.ShareTribes {
+		t.Errorf("Weave Data was not kept: %+v", v)
 	}
 }
 

@@ -390,3 +390,48 @@ func TestUpdateCheckEvery(t *testing.T) {
 		t.Fatalf("peek of 15m: %v", err)
 	}
 }
+
+// cluster_snapshot_days is how long the daily snapshots of the Weave Data
+// folders of clusters are kept: 14 days when it is not set (and then it is
+// not written to the file, so an older ESM still reads it), 1 to 3650 days;
+// anything else, 0 included, is refused.
+func TestClusterSnapshotDays(t *testing.T) {
+	st := openStore(t)
+	cfg, _, err := Load(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ClusterSnapshotDays != nil || cfg.ClusterSnapshotKeep() != 14*24*time.Hour {
+		t.Fatalf("default: %v %s", cfg.ClusterSnapshotDays, cfg.ClusterSnapshotKeep())
+	}
+	if b, _ := st.ReadFile(FileName); strings.Contains(string(b), "cluster_snapshot") {
+		t.Fatalf("the default file names cluster_snapshot_days:\n%s", b)
+	}
+	for body, want := range map[string]time.Duration{
+		`{}`:                             14 * 24 * time.Hour,
+		`{"cluster_snapshot_days":1}`:    24 * time.Hour,
+		`{"cluster_snapshot_days":3650}`: 3650 * 24 * time.Hour,
+	} {
+		st := openStore(t)
+		if err := st.WriteFile(FileName, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := Load(st)
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if got := cfg.ClusterSnapshotKeep(); got != want {
+			t.Errorf("%s: %s, want %s", body, got, want)
+		}
+	}
+	for _, body := range []string{`{"cluster_snapshot_days":0}`, `{"cluster_snapshot_days":-1}`, `{"cluster_snapshot_days":3651}`,
+		`{"cluster_snapshot_days":"14"}`} {
+		st := openStore(t)
+		if err := st.WriteFile(FileName, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := Load(st); err == nil {
+			t.Errorf("%s: taken", body)
+		}
+	}
+}

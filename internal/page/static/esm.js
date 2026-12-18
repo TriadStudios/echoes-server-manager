@@ -640,12 +640,31 @@
   // API refused with 412 changed, so that nothing, or not all, was saved,
   // and saved lists what was saved before that ('settings'). Any other
   // failure is thrown as it is.
+  //
+  // Shared tribes can wipe every tribe of a server, so the API refuses a
+  // change that turns them on (409 share_tribes_unconfirmed, with the
+  // warning as its message) until it is sent again with
+  // confirm_share_tribes. settingsSave asks io.confirm(message) and sends
+  // it again, on the same revision, only on a yes; on a no nothing is
+  // saved and it throws.
   async function settingsSave(base, revision, parts, io) {
     var saved = [];
     var rev = revision;
     try {
       if (Object.keys(parts.change).length) {
-        var r = await io.call('PATCH', base, parts.change, ifMatch(rev));
+        var r;
+        try {
+          r = await io.call('PATCH', base, parts.change, ifMatch(rev));
+        } catch (e) {
+          if (!e || e.code !== 'share_tribes_unconfirmed' || !io.confirm) { throw e; }
+          if (!io.confirm(e.message)) {
+            var no = new Error('Nothing was saved: shared tribes were not confirmed.');
+            no.status = e.status;
+            no.code = e.code;
+            throw no;
+          }
+          r = await io.call('PATCH', base, Object.assign({}, parts.change, { confirm_share_tribes: true }), ifMatch(rev));
+        }
         rev = r && r.revision;
         saved.push('settings');
       }
@@ -824,6 +843,8 @@
         switch (n) {
           case 'max_players': b.max_players = parseInt(el.value, 10) || 0; break;
           case 'listed': b.listed = el.checked; break;
+          case 'weave_data': b.weave_data = el.checked; break;
+          case 'share_tribes': b.share_tribes = el.checked; break;
           default: b[n] = el.value;
         }
       });
@@ -831,9 +852,16 @@
       return { change: b, secrets: secrets };
     }
 
+    // confirmShareTribes asks, with the API's warning, before shared
+    // tribes are turned on.
+    function confirmShareTribes(message) {
+      return window.confirm(message.replace(/ Shared tribes come into force.*$/, '') +
+        '\n\nSave with shared tribes on anyway?');
+    }
+
     async function save(restart) {
       var name = f.dataset.name;
-      var res = await settingsSave(inst(name), f.dataset.revision, body(), { call: call });
+      var res = await settingsSave(inst(name), f.dataset.revision, body(), { call: call, confirm: confirmShareTribes });
       if (res.changed) {
         var box = document.getElementById('changed-meanwhile');
         if (!box) { throw new Error('The settings changed since this page was loaded. Reload the page.'); }

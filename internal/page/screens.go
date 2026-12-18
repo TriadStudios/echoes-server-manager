@@ -481,6 +481,15 @@ type clustersData struct {
 	Clusters []instances.Cluster
 	Names    map[string]string // instance name -> display name
 	Alone    []instances.View  // instances in no cluster
+	// Weave says, by instance name, what Weave Data it has on: "Weave
+	// Data", or "Weave Data, shared tribes"; absent when off.
+	Weave map[string]string
+	// Newest is the newest snapshot of each cluster's Weave Data folder,
+	// by cluster, and KeepDays how long snapshots are kept; SnapshotsWhy
+	// says why they could not be read.
+	Newest       map[string]instances.ClusterSnapshot
+	KeepDays     int
+	SnapshotsWhy string
 }
 
 func (p *Page) clusters(v *view) {
@@ -495,11 +504,28 @@ func (p *Page) clusters(v *view) {
 		p.fail(v.w, v.r, statusOf(err), err.Error())
 		return
 	}
-	d := clustersData{Clusters: cl.Clusters, Names: map[string]string{}}
+	d := clustersData{Clusters: cl.Clusters, Names: map[string]string{}, Weave: map[string]string{}, Newest: map[string]instances.ClusterSnapshot{}}
 	for _, s := range il.Instances {
 		d.Names[s.Name] = s.DisplayName
 		if s.Cluster == "" {
 			d.Alone = append(d.Alone, s)
+		}
+		if s.WeaveData {
+			d.Weave[s.Name] = "Weave Data"
+			if s.ShareTribes {
+				d.Weave[s.Name] += ", shared tribes"
+			}
+		}
+	}
+	// The snapshots, newest first: the first of a cluster is its newest.
+	var sl api.ClusterSnapshotList
+	if err := v.c.get("/api/v1/cluster-snapshots", &sl); err != nil {
+		d.SnapshotsWhy = err.Error()
+	}
+	d.KeepDays = sl.KeepDays
+	for _, sn := range sl.Snapshots {
+		if _, ok := d.Newest[sn.Cluster]; !ok {
+			d.Newest[sn.Cluster] = sn
 		}
 	}
 	v.Data = d

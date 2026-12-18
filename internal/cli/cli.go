@@ -87,8 +87,10 @@ Instances:
          [--display-name N] [--cluster C] [--game-port P] [--query-port P]
          [--bind IP] [--max-players N] [--set Key=Value ...] [--arg -X=Y ...]
          [--secret-delivery file|command_line] [--official]
+         [--weave-data [--share-tribes [--confirm-share-tribes]]]
                                 --official also makes the instance a Steam game server
-                                account of its own (see steam-api-key)
+                                account of its own (see steam-api-key); --weave-data
+                                needs --cluster (see weave-data)
   delete <name> [--purge-backups]
                                 delete a stopped instance (and its Steam game server
                                 account); its backups are kept unless --purge-backups
@@ -100,8 +102,20 @@ Instances:
                                 make the instance a Steam game server account and store
                                 its login token, have Steam replace the token, or delete
                                 the account and clear the token
-  game-settings [--group access|world|chat|reports]
+  game-settings [--group access|world|chat|reports|cluster]
                                 the game settings ESM knows by name, for --set
+  weave-data <name> on|off [--share-tribes=true|false] [--confirm-share-tribes]
+                                Weave Data (uploads, downloads and travel between the
+                                servers of the instance's cluster) on or off; needs a
+                                cluster. Shared tribes can WIPE every tribe of the
+                                server when it first starts with them: a change that
+                                turns them on is refused, with the warning, until it
+                                is repeated with --confirm-share-tribes
+  cluster-snapshots [--cluster C]
+                                the daily snapshots of the clusters' Weave Data
+                                folders (listed only: never downloaded or restored
+                                by ESM; restore one entry in the game with
+                                Durinn.Cluster restore <entry>)
   logs <name> [-n N] [-f] [--console]
   update <name> --to <version>
   backup <name>
@@ -232,6 +246,10 @@ func MainIn(args []string, stdin io.Reader, stdout, stderr io.Writer, version st
 		err = e.steamTokenCmd(rest)
 	case "steam-api-key":
 		err = e.steamAPIKeyCmd(rest, e.in)
+	case "weave-data":
+		err = e.weaveDataCmd(rest)
+	case "cluster-snapshots":
+		err = e.clusterSnapshotsCmd(rest)
 	default:
 		err = usageErr("unknown command %q (see esm help)", verb)
 	}

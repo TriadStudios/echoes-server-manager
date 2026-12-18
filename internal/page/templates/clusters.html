@@ -3,13 +3,15 @@
 <h1 class="title">Clusters</h1>
 <p class="dim">{{len $d.Clusters}} clusters</p>
 </div>
-<p class="note">A cluster is a name that groups servers, set in each server's Settings. ESM stores and shows it; what a cluster means in the game (such as moving between its servers) is not known yet.</p>
+<p class="note">A cluster is a name that groups servers, set in each server's Settings. On its own it only groups them; with Weave Data on (also in Settings) players move items, tames and characters between the cluster's servers with Weave Data. ESM copies the Weave Data folder of each cluster in use once a day{{if $d.KeepDays}} and keeps the copies {{$d.KeepDays}} days{{end}}. It never puts a copy back: an admin restores one entry in the game with <span class="mono">Durinn.Cluster restore &lt;entry&gt;</span>, which checks the cluster's ledger.</p>
+{{with $d.SnapshotsWhy}}<p class="alert warn"><strong class="tag">Warning</strong> The snapshots could not be read: {{.}}</p>{{end}}
 {{if $d.Clusters}}<div class="grid cards">
 {{range $d.Clusters}}<section class="panel" aria-labelledby="cluster-{{.Name}}">
 <h2 class="cardname mono" id="cluster-{{.Name}}">{{.Name}}</h2>
 <ul class="plain">
-{{range .Instances}}<li><a class="mono" href="/servers/{{.}}">{{.}}</a>{{with index $d.Names .}} <span class="dim">{{.}}</span>{{end}}</li>{{end}}
+{{range .Instances}}<li><a class="mono" href="/servers/{{.}}">{{.}}</a>{{with index $d.Names .}} <span class="dim">{{.}}</span>{{end}}{{with index $d.Weave .}} <span class="badge">{{.}}</span>{{end}}</li>{{end}}
 </ul>
+{{with index $d.Newest .Name}}<p class="dim">Newest snapshot <span class="mono">{{.ID}}</span>, {{ago .Created}}, {{size .SizeBytes}}{{if or .Skipped .Changed}}, {{len .Skipped}} skipped and {{len .Changed}} changed while copied{{end}}.</p>{{end}}
 </section>{{end}}
 </div>{{else}}<p class="panel empty">No server is in a cluster.</p>{{end}}
 {{if $d.Alone}}<section class="stack" aria-labelledby="alone-h">

@@ -490,6 +490,13 @@ type ClusterList struct {
 	Clusters []instances.Cluster `json:"clusters"`
 }
 
+// ClusterSnapshotList answers GET /cluster-snapshots.
+type ClusterSnapshotList struct {
+	Snapshots []instances.ClusterSnapshot `json:"snapshots"`
+	// KeepDays is cluster_snapshot_days: how many days a snapshot is kept.
+	KeepDays int `json:"keep_days"`
+}
+
 // full reports whether the caller may see everything about an instance.
 // The read role may not: of an instance that passes its passwords on the
 // server command line it gets neither the server output nor the failure
@@ -878,6 +885,16 @@ func (s *Server) listBackups(w http.ResponseWriter, r *http.Request, c *call) er
 
 func (s *Server) clusters(w http.ResponseWriter, r *http.Request, c *call) error {
 	return writeJSON(w, http.StatusOK, ClusterList{Clusters: s.o.Instances.Clusters()})
+}
+
+// clusterSnapshots lists the snapshots of the clusters' Weave Data folders,
+// of one cluster with ?cluster=.
+func (s *Server) clusterSnapshots(w http.ResponseWriter, r *http.Request, c *call) error {
+	list, err := s.o.Instances.ClusterSnapshots(r.URL.Query().Get("cluster"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, ClusterSnapshotList{Snapshots: list, KeepDays: s.o.Instances.ClusterSnapshotDays()})
 }
 
 // GameSettingList answers GET /game-settings: the catalog of the game's
