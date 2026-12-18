@@ -1983,8 +1983,13 @@ The code is `internal/jobs`; `internal/api/jobs.go` is the API's side of it.
   `secrets_unconfirmed` (both in [Passwords](#passwords)),
   `limits_not_enforced` (it has resource limits and the process supervisor
   does not apply them), `max_players_above_game_limit` (see
-  [Instances](#instances)), and `unsafe_stored_settings` and
-  `command_line_too_long` (both in [Game settings](#game-settings)).
+  [Instances](#instances)), `unsafe_stored_settings` and
+  `command_line_too_long` (both in [Game settings](#game-settings)), and
+  `weave_data_without_cluster` (see [Weave Data](#weave-data)).
+- An instance carries `weave_data` and `share_tribes`, and
+  `GET /api/v1/clusters` names the instances of each cluster that have
+  them on; `GET /api/v1/cluster-snapshots` lists the daily snapshots of
+  the clusters' Weave Data folders (see [Weave Data](#weave-data)).
 - An instance also carries `live`, read when it is asked for and never
   stored: the server's memory (its systemd unit's cgroup under systemd,
   the resident memory of the process otherwise; not measured on Windows
