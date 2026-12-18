@@ -80,6 +80,10 @@ const (
 	// make it (gameserver.MaxLineLength). Beyond what ESM starts a server
 	// with (gameserver.StartLineLimit) ESM does not start it.
 	WarnCommandLineTooLong = "command_line_too_long"
+	// WarnWeaveDataWithoutCluster: the instance has weave_data on and no
+	// cluster (an earlier release, which does not know weave_data, cleared
+	// the cluster), so its server gets no Weave Data switch (see weave.go).
+	WarnWeaveDataWithoutCluster = "weave_data_without_cluster"
 )
 
 // WarningText says in words what a warning of an instance view means.
@@ -100,6 +104,8 @@ func WarningText(code string) string {
 	case WarnCommandLineTooLong:
 		return fmt.Sprintf("the server command line of this instance is longer than %d characters, the most a change may lead to; the server's engine does not start with more than %d, and ESM, which keeps %d of them free for what a build's start script may add, does not start a server whose line is longer than %d: shorten or remove rules or extra arguments",
 			gameserver.MaxLineLength, gameserver.EngineLineLimit, gameserver.StartRoom, gameserver.StartLineLimit)
+	case WarnWeaveDataWithoutCluster:
+		return "weave_data is on but the instance has no cluster, so its server is not given Weave Data: set a cluster, or turn weave_data off"
 	}
 	return code
 }

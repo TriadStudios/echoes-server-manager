@@ -45,6 +45,16 @@
 </div>
 </div>
 <label class="check"><input type="checkbox" name="listed"{{if $s.Listed}} checked{{end}} data-orig="{{$s.Listed}}" data-label="Listed in the server browser"><span>Show this server in the public server browser</span></label>
+<div class="setting">
+<label class="check"><input type="checkbox" name="weave_data"{{if $s.WeaveData}} checked{{end}} data-orig="{{$s.WeaveData}}" data-label="Weave Data" aria-describedby="hint-weave_data"><span>Weave Data: uploads, downloads and travel between the servers of this cluster</span></label>
+<details class="more"><summary><span class="hint" id="hint-weave_data">Needs a cluster. Off by default; a cluster alone only groups servers.</span></summary>
+<div class="more-body"><p>With Weave Data on, players move items, tames and their characters between the servers of the cluster. The server is given <span class="mono">-ClusterEnabled=True</span> and <span class="mono">-ClusterDir</span>, the folder every server of this box shares (<span class="mono">clusters</span> in ESM's root, where the game keeps a folder per cluster). ESM copies that folder of each cluster in use once a day (see Backups in ESM's design notes); it never puts a copy back. The tuning of Weave Data is in its own group below. A change reaches the server at its next start.</p></div>
+</details>
+</div>
+<div class="setting">
+<label class="check"><input type="checkbox" name="share_tribes"{{if $s.ShareTribes}} checked{{end}} data-orig="{{$s.ShareTribes}}" data-label="Shared tribes" aria-describedby="hint-share_tribes"><span>Shared tribes: one tribe list for every server of the cluster (only with Weave Data)</span></label>
+<p class="alert warn" id="hint-share_tribes"><strong class="tag">Warning</strong> {{shareTribesWarning}} Saving it on asks you to confirm.</p>
+</div>
 </fieldset>
 
 <fieldset class="panel" id="updates"{{if not $v.Admin}} disabled{{end}}>

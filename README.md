@@ -709,7 +709,8 @@ What a box needs before ESM can run an Echoes of Durinn dedicated server
   login token yet.
 - **Clusters.** An instance's `cluster` reaches its server as
   `-ClusterId=<cluster>`; the game's reader of it (EchoesOfDurinn#649) is
-  not released yet.
+  not released yet. A cluster on its own only groups servers; Weave Data
+  is off until you turn it on (see [Weave Data](#weave-data)).
 - **Lingering.** With systemd user units, turn on lingering once (above),
   or every server stops when the ESM account logs out.
 - **Memory.** One server used about 0.6 GB idle and up to about 2.2 GB with
@@ -891,6 +892,9 @@ esm create alpha --set HarvestRate=2 --set PvP=True  # ports are picked from the
 esm secret alpha server-password < join-password.txt # a password or token, on standard input
 esm steam-api-key set < steam-key.txt        # the box's Steam Web API key (admin)
 esm create beta --official                   # with a Steam game server account and login token of its own
+esm create gamma --cluster eu-1 --weave-data  # Weave Data between the servers of cluster eu-1
+esm weave-data gamma on --share-tribes=true --confirm-share-tribes  # shared tribes: read the warning first
+esm cluster-snapshots                        # the daily copies of the clusters' Weave Data folders
 esm steam-token beta replace                 # a new login token from Steam
 esm start alpha                              # waits until the server is ready
 esm status alpha
@@ -1071,6 +1075,43 @@ arguments that override the engine's configuration files (`-ini:...`,
 `-iniFile=`, `-CustomConfig=`), or that make it read more of its command
 line from a file (`-CmdLineFile=`), are refused. The full table is in
 [docs/DESIGN.md](docs/DESIGN.md#game-settings).
+
+## Weave Data
+
+Weave Data is the game's trade between the servers of one cluster: players
+upload items, tames and their characters on one server and download them
+on another. A cluster alone does not turn it on. Turn it on per instance
+with `weave_data` (`esm weave-data <name> on`, the server's Settings page,
+or `PATCH /api/v1/instances/{name}` as an admin); it needs a `cluster`.
+The server is then given `-ClusterEnabled=True` and
+`-ClusterDir=<root>/clusters`, the one folder every server of the box
+shares; the game keeps `<cluster>/` in it, with the cluster's signing key.
+An instance with Weave Data off gets none of these switches. The tuning
+(upload expiry, limits, what may be uploaded or downloaded) is the game
+settings of the `cluster` group (`esm game-settings --group cluster`).
+
+`share_tribes` gives the servers of a cluster one tribe list. **It can wipe
+a server's tribes:** when a server first starts with shared tribes on, if
+any of its tribes clashes with the cluster's (a player already in a
+different cluster tribe, or a tribe name already taken), ALL tribes on
+that server are wiped; buildings and tames go to each tribe's owner. The
+first server of a cluster never clashes. So turning it on is refused with
+that warning until you confirm: `--confirm-share-tribes`, a second yes on
+the page, or `confirm_share_tribes: true` in the API.
+
+Both settings are an admin's (a website's site token cannot set them), and
+are kept in `instances/<name>/weave-data.json`, beside `instance.json`, so
+an older ESM still reads the instance (and starts it without Weave Data).
+
+Once a day ESM copies the Weave Data folder of each cluster in use into
+`backups/_clusters/<cluster>/` and keeps the copies `cluster_snapshot_days`
+days (`esm.json`, default `14`; the newest always stays). List them with
+`esm cluster-snapshots` or `GET /api/v1/cluster-snapshots`. ESM never puts
+one back and cannot download one (it holds `cluster.key`): putting a whole
+folder back would hand out again what was downloaded since. To give one
+entry back, take it out of the archive on the box and restore it in the
+game with `Durinn.Cluster restore <entry>`, which checks the cluster's
+ledger. See [docs/DESIGN.md](docs/DESIGN.md#weave-data).
 
 ## Server passwords
 

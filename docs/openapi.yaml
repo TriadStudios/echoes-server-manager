@@ -669,6 +669,11 @@ paths:
         A token of the `site` role may send `name`, `build`, `official` and
         the settings it may change with `PATCH` (see there) only: any other
         key, a null too, is 403 `forbidden`, naming it, and nothing is made.
+
+        `weave_data` needs a `cluster` (422 `invalid`). An instance made
+        with `weave_data`, `share_tribes` and a `cluster` needs
+        `confirm_share_tribes: true` (409 `share_tribes_unconfirmed`, whose
+        message is the warning; see Settings).
  A rule key or an extra argument
         that looks like a secret is refused with 422 `looks_like_secret`;
         passwords are set with `PUT .../secrets`. Every value that goes
@@ -739,7 +744,8 @@ paths:
         `autostart`, `restart_on_crash`, `schedule`, `backup`, `map`,
         `world`, `cluster` and `channel`. A body that has any other key is
         refused with 403 `forbidden`. That counts `extra_args`, `limits`,
-        `bind_ip`, `ports`, `secret_delivery` and `build`, every field added
+        `bind_ip`, `ports`, `secret_delivery`, `build`, `weave_data`,
+        `share_tribes` and `confirm_share_tribes`, every field added
         later, a null, and a key that only differs in case. The answer
         names the key and lists the fields the role may change, and
         nothing is changed, the allowed fields beside it included. A body
@@ -763,6 +769,14 @@ paths:
         while the server runs; with the server stopped it sets the output
         files of the instance aside (they hold the command line) and
         replaces the state reason.
+
+        Turning `weave_data` on without a cluster, or clearing the cluster
+        while it is on, is refused with 422 `invalid`. A change that puts
+        shared tribes in force (`weave_data` and `share_tribes` on with a
+        cluster, where they were not, or a move to another cluster while
+        they are) is refused with 409 `share_tribes_unconfirmed` unless it
+        carries `confirm_share_tribes: true`; the message is the warning
+        to show (see Settings), and nothing is changed.
       parameters:
         - $ref: "#/components/parameters/Name"
         - $ref: "#/components/parameters/IfMatch"
@@ -1470,6 +1484,37 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ClusterList" }
+  /api/v1/cluster-snapshots:
+    get:
+      tags: [instances]
+      summary: The daily snapshots of the clusters' Weave Data folders
+      description: |
+        Once a day ESM copies the shared Weave Data folder of each cluster
+        in use (a cluster of which an instance has `weave_data` on, and
+        whose folder a server has made) into a compressed archive in its
+        backups area (backups/_clusters/<cluster>/<id>/cluster.tar.gz). A
+        snapshot is kept for `cluster_snapshot_days` of esm.json (14 by
+        default), and the newest of each cluster always stays. This call
+        only lists them: a snapshot is never downloaded through ESM (it
+        holds the cluster's signing key, cluster.key) and never restored,
+        by ESM or by any call. Putting a whole folder back would hand out
+        again what was downloaded since; an admin restores one entry in the
+        game with `Durinn.Cluster restore <entry>`, which checks the
+        cluster's ledger first.
+      parameters:
+        - name: cluster
+          in: query
+          required: false
+          description: Only the snapshots of this cluster (those of a cluster no instance names any more are kept and listed too).
+          schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }
+      responses:
+        "200":
+          description: The snapshots, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterSnapshotList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /api/v1/game-settings:
     get:
       tags: [instances]
@@ -2305,7 +2350,7 @@ components:
         instance's server output and no state reasons.
     Warning:
       type: string
-      enum: [secrets_on_command_line, secrets_unconfirmed, limits_not_enforced, max_players_above_game_limit, unsafe_stored_settings, command_line_too_long]
+      enum: [secrets_on_command_line, secrets_unconfirmed, limits_not_enforced, max_players_above_game_limit, unsafe_stored_settings, command_line_too_long, weave_data_without_cluster]
       description: |
         `secrets_on_command_line`: the instance passes its passwords (and
         tokens) on the server command line. `secrets_unconfirmed`: the
@@ -2342,6 +2387,9 @@ components:
         longer than an earlier version made it, so an instance close to
         either limit may now pass it; a shorter display_name (it counts
         twice) brings it back.
+        `weave_data_without_cluster`: the instance has weave_data on and no
+        cluster (an earlier release, which does not know weave_data,
+        cleared the cluster), so its server is given no Weave Data switch.
     Settings:
       type: object
       additionalProperties: false
@@ -2425,6 +2473,46 @@ components:
             cluster set or changed follows the rules for values on the
             command line (see Settings), and the switch cannot be set by a
             rule or an extra argument.
+        weave_data:
+          type: boolean
+          default: false
+          description: |
+            Weave Data for the instance's server: uploads and downloads of
+            items, tames and characters between the servers of its cluster.
+            Needs a cluster (422 `invalid` without one, and the cluster
+            cannot be cleared while it is on). On, the server is given
+            -ClusterEnabled=True and -ClusterDir=<ESM root>/clusters, the
+            folder every server of the box shares, in which the game keeps
+            <cluster>/ (ESM makes both, 0700, before the start). Off, it is
+            given neither, and never one that says False. A change reaches a
+            running server at its next start. None of the switches
+            (-ClusterEnabled, -ClusterDir, -ClusterDirOverride,
+            -ClusterShareTribes) can be set by a rule or an extra argument;
+            the Weave Data tuning keys (Cluster<Key>) are rules, in the
+            catalog's `cluster` group. Kept beside the instance's settings
+            in weave-data.json, so an earlier ESM release, which does not
+            know it, starts the server without it. Admin only.
+        share_tribes:
+          type: boolean
+          default: false
+          description: |
+            One tribe list for every server of the cluster: the server is
+            given -ClusterShareTribes=True, only with `weave_data` on. WARNING:
+            "Shared tribes: when this server first starts with shared
+            tribes on, if any of its tribes clashes with the cluster's (a
+            player already in a different cluster tribe, or a tribe name
+            already taken), ALL tribes on this server are wiped. Buildings
+            and tames go to each tribe's owner. The first server of a
+            cluster never clashes." A change that puts it in force needs
+            `confirm_share_tribes`. Admin only.
+        confirm_share_tribes:
+          type: boolean
+          default: false
+          description: |
+            Sent with a change (or a create) that puts shared tribes in
+            force, to confirm the warning of `share_tribes`; without it the
+            change is refused with 409 `share_tribes_unconfirmed`. Taken by
+            any change, never stored or shown. Admin only.
         channel: { type: string, enum: [live, test] }
         map:
           type: string
@@ -2554,6 +2642,8 @@ components:
         name: { type: string }
         display_name: { type: string }
         cluster: { type: string }
+        weave_data: { type: boolean, description: Weave Data is on (see Settings). }
+        share_tribes: { type: boolean, description: Shared tribes are on; they reach the server only with weave_data (see Settings). }
         channel: { type: string, enum: [live, test] }
         build: { type: string }
         map: { type: string }
@@ -2871,6 +2961,38 @@ components:
         instances:
           type: array
           items: { type: string }
+        weave_data:
+          type: array
+          description: The instances of the cluster with weave_data on.
+          items: { type: string }
+        share_tribes:
+          type: array
+          description: The instances of the cluster with weave_data and share_tribes on. The game needs shared tribes the same on every server of a cluster.
+          items: { type: string }
+    ClusterSnapshot:
+      type: object
+      properties:
+        id: { type: string, examples: ["20261217T030000Z-daily"] }
+        cluster: { type: string }
+        created: { type: string, format: date-time }
+        files: { type: integer, description: Files in the archive. }
+        data_bytes: { type: integer, description: Their size. }
+        size_bytes: { type: integer, description: The size of the compressed archive. }
+        skipped:
+          type: array
+          description: Entries left out (links, entries that are neither a file nor a folder, folders too deep, files that could not be read); at most 100. Absent when there are none.
+          items: { type: string }
+        changed:
+          type: array
+          description: Files that shrank while they were copied (padded to the size they had); at most 100. Absent when there are none.
+          items: { type: string }
+    ClusterSnapshotList:
+      type: object
+      properties:
+        snapshots:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterSnapshot" }
+        keep_days: { type: integer, description: "cluster_snapshot_days: how many days a snapshot is kept." }
     ClusterList:
       type: object
       properties:

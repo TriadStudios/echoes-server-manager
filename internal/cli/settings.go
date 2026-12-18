@@ -19,7 +19,7 @@ import (
 // API's object.
 func (e *env) gameSettings(args []string) error {
 	fs := e.flags("game-settings")
-	group := fs.String("group", "", "only the settings of this group (access, world, chat or reports)")
+	group := fs.String("group", "", "only the settings of this group (access, world, chat, reports or cluster)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err

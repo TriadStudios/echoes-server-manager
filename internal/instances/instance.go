@@ -122,6 +122,11 @@ type Instance struct {
 	PreviousBuilds []string        `json:"previous_builds"`
 	Created        time.Time       `json:"created"`
 	Updated        time.Time       `json:"updated"`
+	// Weave are the instance's Weave Data settings. They are not written to
+	// instance.json, which an earlier release reads with unknown fields
+	// refused, but to weave-data.json beside it (see weave.go); the API
+	// shows them as weave_data and share_tribes of the instance.
+	Weave WeaveSettings `json:"-"`
 }
 
 // normalize replaces nil maps and slices with empty ones so the JSON form
@@ -225,6 +230,10 @@ type Settings struct {
 	SecretDelivery *string            `json:"secret_delivery,omitempty"`
 	AutoUpdate     *string            `json:"auto_update,omitempty"`
 	UpdateMaxWait  *config.Duration   `json:"update_max_wait,omitempty"`
+	// WeaveData and ShareTribes are the instance's Weave Data settings (see
+	// weave.go): off unless given.
+	WeaveData   *bool `json:"weave_data,omitempty"`
+	ShareTribes *bool `json:"share_tribes,omitempty"`
 }
 
 // CreateRequest is the body of a create call. Ports left at 0 are picked
@@ -236,6 +245,10 @@ type CreateRequest struct {
 	// server account for it, whose login token becomes its
 	// steam_login_token (see Manager.Create).
 	Official bool `json:"official,omitempty"`
+	// ConfirmShareTribes confirms that shared tribes may wipe the tribes of
+	// the instance's server (see weave.go): needed when the instance is made
+	// with Weave Data, shared tribes and a cluster.
+	ConfirmShareTribes bool `json:"confirm_share_tribes,omitempty"`
 	Settings
 }
 
@@ -243,6 +256,10 @@ type CreateRequest struct {
 // an update, so Build must stay empty.
 type PatchRequest struct {
 	Build *string `json:"build,omitempty"`
+	// ConfirmShareTribes confirms that shared tribes may wipe the tribes of
+	// the instance's server (see weave.go): needed for a change that puts
+	// them in force, and taken by any change.
+	ConfirmShareTribes bool `json:"confirm_share_tribes,omitempty"`
 	Settings
 }
 
@@ -310,6 +327,12 @@ func (s Settings) apply(in *Instance) (portsGiven bool) {
 	}
 	if s.UpdateMaxWait != nil {
 		in.UpdateMaxWait = *s.UpdateMaxWait
+	}
+	if s.WeaveData != nil {
+		in.Weave.WeaveData = *s.WeaveData
+	}
+	if s.ShareTribes != nil {
+		in.Weave.ShareTribes = *s.ShareTribes
 	}
 	in.normalize()
 	return portsGiven

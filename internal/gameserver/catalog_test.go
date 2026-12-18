@@ -21,6 +21,12 @@ var wantSettings = []string{
 	"ORPTurretDamageMultiplier", "Difficulty", "DeathDropMode",
 	"ChatLog", "ChatFilter", "ChatBlockedWords",
 	"AnnouncementsUrl", "AnnouncementsPollSeconds", "AnnouncementsToken", "ProblemReportUrl", "ProblemReportToken",
+	"ClusterItemUploadExpirySeconds", "ClusterTameUploadExpirySeconds", "ClusterCharacterUploadExpirySeconds",
+	"ClusterTameReuploadCooldownSeconds", "ClusterMaxUploadedItems", "ClusterMaxUploadedTames",
+	"ClusterPreventUploadItems", "ClusterPreventUploadTames", "ClusterPreventUploadCharacters",
+	"ClusterPreventDownloadItems", "ClusterPreventDownloadTames", "ClusterPreventDownloadCharacters", "ClusterNoDownloads",
+	"ClusterExpiredKeepDays", "ClusterArchiveKeepDays", "ClusterCharacterHistory", "ClusterUploadCombatLockoutSeconds",
+	"ClusterUploadSaveMinGapSeconds", "ClusterUploadHoldSeconds", "ClusterUploadHoldScope", "ClusterAcceptUploadsFrom",
 }
 
 func TestCatalogHasEveryGameSetting(t *testing.T) {
@@ -43,7 +49,7 @@ func TestCatalogEntriesAreComplete(t *testing.T) {
 		}
 		groups[g.ID] = true
 	}
-	for _, id := range []string{GroupAccess, GroupWorld, GroupChat, GroupReports} {
+	for _, id := range []string{GroupAccess, GroupWorld, GroupChat, GroupReports, GroupCluster} {
 		if !groups[id] {
 			t.Errorf("group %s is missing", id)
 		}

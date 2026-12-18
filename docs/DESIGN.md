@@ -28,7 +28,8 @@ ESM is not:
 | root     | The folder ESM owns (`--root`, `$ESM_ROOT`, default `~/durinn`). |
 | build    | One version of the game server files, installed read-only under `builds/<version>/`. |
 | instance | One configured game server: settings, data folder, backups. It runs one build at a time. |
-| cluster  | A label that groups instances: stored, listed, and passed to the server as `-ClusterId=` (see [The real server](#the-real-server)). |
+| cluster  | A label that groups instances: stored, listed, and passed to the server as `-ClusterId=` (see [The real server](#the-real-server)). On its own it only groups servers. |
+| Weave Data | The game's trade between the servers of one cluster: uploads and downloads of items, tames and characters, and, as a choice of its own, shared tribes. Off unless an operator turns it on for an instance (see [Weave Data](#weave-data)). |
 | channel  | `live` or `test`. Every build and every instance has one, and an instance only runs builds of its channel. |
 
 ## Shape
@@ -106,6 +107,10 @@ return the JSON 404 error.
                                secret (the token is in secrets.json). A file
                                of its own, so older releases still read
                                instance.json
+      weave-data.json          weave_data and share_tribes (0600; made the
+                               first time either is turned on, none: both
+                               off). A file of its own, so older releases
+                               still read instance.json
       data/                    the server's own folder (-UserDir)
         Saved/SaveGames/...    its world saves (what backups copy)
         Saved/Logs/            the engine's log folder; the game's chat log
@@ -125,6 +130,15 @@ return the JSON 404 error.
                                (0600; only while a server runs)
   backups/
     <name>/<id>/               save files and meta.json
+    _clusters/<cluster>/<id>/  daily snapshot of a cluster's Weave Data
+                               folder: cluster.tar.gz and meta.json (0600;
+                               "_clusters" is never an instance name)
+  clusters/                    0700, the folder the servers of a cluster
+                               share (-ClusterDir), made at the first start
+                               with Weave Data on
+    <cluster>/                 the game's Weave Data folder of the cluster
+                               (made 0700 by ESM, filled by the game:
+                               cluster.key, the entries, ledger/, ...)
   steam-cache/
     <source>/app/              SteamCMD's install folder of the source's app
                                (kept, so downloads are deltas)
@@ -165,6 +179,7 @@ are refused, so typos are reported.
 | `steam_sources`        | (none)            | Steam apps builds come from: `name`, `app_id`, `branch` (empty for the default branch), `executable` (per system, a path inside the app's files), `default_map`, `channel`, `check_every` (default `15m`, `"0"` off, else at least `1m`). See [Builds from Steam](#builds-from-steam). |
 | `keep_steam_builds`    | `3`               | Builds of each Steam source kept, the newest by build id. After each install from a source, its older builds that no instance uses are removed. At least `1`. |
 | `log_retention_days`   | `90`              | Days the logs of game servers are kept: older ones are deleted (see [Log retention](#log-retention)). `0` keeps them for ever; at most `3650`; negative values are refused. Not written to the file unless set. |
+| `cluster_snapshot_days` | `14`             | Days the daily snapshots of the clusters' Weave Data folders are kept; the newest of each cluster always stays (see [Weave Data](#weave-data)). `1` to `3650`. Not written to the file unless set. |
 
 ## Instances
 
@@ -172,7 +187,9 @@ are refused, so typos are reported.
 |--------------------|---------|
 | `name`             | `^[a-z][a-z0-9-]{0,31}$`, fixed. It is in the folders ESM puts on the server command line, so a new name may not hold a name the engine searches that line for (see [Game settings](#game-settings)). |
 | `display_name`     | Name shown to players (the server name); empty means the instance name. Set or changed, at most 63 bytes of UTF-8 (63 characters of plain ASCII); one of 64 bytes that an earlier version stored is kept (see below). Passed twice with the same value: as `-ServerName=` and as `-SteamServerName=`, the name for Steam's server list (see below). A change reaches a running server at its next start. |
-| `cluster`          | Optional label (lower-case letters, digits and `-`). Passed to the server as `-ClusterId=<cluster>`, so a cluster set or changed follows the rules for values on the command line. |
+| `cluster`          | Optional label (lower-case letters, digits and `-`). Passed to the server as `-ClusterId=<cluster>`, so a cluster set or changed follows the rules for values on the command line. It cannot be cleared while `weave_data` is on. |
+| `weave_data`       | Weave Data for the server (default false): with a cluster, it is given `-ClusterEnabled=True` and `-ClusterDir=<root>/clusters`. Needs a cluster. Kept in `weave-data.json`, not in `instance.json`. See [Weave Data](#weave-data). |
+| `share_tribes`     | Shared tribes across the cluster (default false): `-ClusterShareTribes=True`, only with `weave_data` on. A change that puts them in force needs `confirm_share_tribes` (they can wipe the server's tribes). Kept in `weave-data.json`. Admin only, like `weave_data`. |
 | `channel`          | `live` or `test`; must match the build. |
 | `build`            | Current build. Changed only by an update. |
 | `map`              | Map to load; empty means the build's `default_map`. A start without either is refused (409 `no_map`). |
@@ -194,7 +211,9 @@ are refused, so typos are reported.
 
 Rules and extra arguments may not repeat a switch ESM sets itself (ports,
 names, `-SteamServerName` among them, passwords and tokens, the secrets
-file, `-UserDir`, `-abslog` and so on), may not be `-MULTIHOME` (see
+file, `-UserDir`, `-abslog`, `-ClusterId`, the Weave Data switches
+`-ClusterEnabled`, `-ClusterDir`, `-ClusterDirOverride` and
+`-ClusterShareTribes`, and so on), may not be `-MULTIHOME` (see
 [The real server](#the-real-server)) or an
 override of the engine's configuration files (`-ini:<File>:[Section]:Key=Value`,
 `-iniFile=` and `-CustomConfig=`, which could change the ports, the
@@ -237,7 +256,10 @@ The command line, in this order: the map, `-unattended`, `-Port=`,
 `-QueryPort=`, `-ServerName=` (the display name, or the instance name),
 `-SteamServerName=` (the same name), `-WorldName=`, `-MaxPlayers=`,
 `-ListInBrowser=`, `-UserDir=<instance>/data`,
-`-abslog=<instance>/logs/server.log`, then the rules (`-Key=Value`, sorted by
+`-abslog=<instance>/logs/server.log`, `-ClusterId=` (with a cluster),
+`-ClusterEnabled=True`, `-ClusterDir=<root>/clusters` and
+`-ClusterShareTribes=True` (with Weave Data on, see
+[Weave Data](#weave-data)), then the rules (`-Key=Value`, sorted by
 key), the secrets file switch (or, in the compatibility mode, the password
 and token switches), and the extra arguments.
 
@@ -660,6 +682,30 @@ like secrets and are refused there) and are kept with the passwords (see
 | `AnnouncementsToken` | secret | not set | with the secrets (`announcements_token`) | falls back to the report token |
 | `ProblemReportUrl` | string | not set (reports stay on the server) | http or https base address (no query) | |
 | `ProblemReportToken` | secret | not set | with the secrets (`problem_report_token`) | |
+| **Weave Data (cluster)** | | | | only with Weave Data on (see [Weave Data](#weave-data)) |
+| `ClusterItemUploadExpirySeconds` | int | `86400` | 0 to 315360000 seconds (0: never) | |
+| `ClusterTameUploadExpirySeconds` | int | `86400` | 0 to 315360000 seconds (0: never) | |
+| `ClusterCharacterUploadExpirySeconds` | int | `0` | 0 to 315360000 seconds (0: never) | |
+| `ClusterTameReuploadCooldownSeconds` | int | `0` | 0 to 31536000 seconds | |
+| `ClusterMaxUploadedItems` | int | `50` | 0 to 10000 stacks | |
+| `ClusterMaxUploadedTames` | int | `20` | 0 to 1000 tames | |
+| `ClusterPreventUploadItems`, `ClusterPreventUploadTames`, `ClusterPreventUploadCharacters` | enum | `False` | `True`, `False` | |
+| `ClusterPreventDownloadItems`, `ClusterPreventDownloadTames`, `ClusterPreventDownloadCharacters` | enum | `False` | `True`, `False` | |
+| `ClusterNoDownloads` | enum | `False` | `True`, `False` | |
+| `ClusterExpiredKeepDays` | int | `30` | 1 to 3650 days | |
+| `ClusterArchiveKeepDays` | int | `30` | 1 to 3650 days | |
+| `ClusterCharacterHistory` | int | `5` | 0 to 100 versions | |
+| `ClusterUploadCombatLockoutSeconds` | int | `0` | 0 to 86400 seconds | |
+| `ClusterUploadSaveMinGapSeconds` | float | `5` | 0 to 600 seconds | |
+| `ClusterUploadHoldSeconds` | int | `0` | 0 to 604800 seconds | |
+| `ClusterUploadHoldScope` | enum | `Foreign` | `Foreign`, `All` | |
+| `ClusterAcceptUploadsFrom` | list | `*` | server keys (GUIDs) or `*`, up to 2000 characters | |
+
+The on-off settings of Weave Data are enums of `True` and `False`, not
+bools: the game reads only `True`, `False`, `1` and `0` there, not the
+`yes` and `no` a bool of the catalog takes. The switches that turn Weave
+Data on, name its folder and share tribes are not in the catalog: they are
+ESM's own, set from `weave_data` and `share_tribes`.
 
 The game also has settings with no switch at all (they live only in a
 world's save or the build's own configuration files); ESM cannot set
@@ -1557,6 +1603,107 @@ Scheduled restarts (`schedule.restart_at`) restart running instances at
 the given local times; a time that passes while an instance is stopped is
 skipped.
 
+## Weave Data
+
+Weave Data is what the game calls the trade between the servers of one
+cluster: players upload items, tames and their characters on one server
+and download them on another, and the servers may share one tribe list
+(EchoesOfDurinn#375, the game's `docs/design/CLUSTER-TRANSFER.md`). The
+game runs it only when it is told so and the server has a cluster id; a
+cluster id alone only groups servers. Official servers already carry a
+cluster id, so ESM never turns Weave Data on by itself, and an instance
+that has it off is passed none of its switches (never one that says
+`False`): its command line is the one it had before.
+
+- **`weave_data`** (default off) needs a `cluster`: turning it on without
+  one, or clearing the cluster while it is on, is refused with 422
+  `invalid`. On, the server is given `-ClusterEnabled=True` and
+  `-ClusterDir=<root>/clusters`. That one folder is shared by every
+  instance of the box (the game keeps `<cluster>/` in it, and every
+  server of a cluster needs the same one, its signing key `cluster.key`
+  among it); it is ESM's, outside every instance's folder and every
+  build, so neither an update nor a delete reaches it. ESM makes it and
+  `clusters/<cluster>` (0700) before each such start. Clusters on two
+  boxes do not share a folder: Weave Data runs between the servers of one
+  box.
+- **`share_tribes`** (default off) adds `-ClusterShareTribes=True`, only
+  with `weave_data` on. The game's rule: "Shared tribes: when this server
+  first starts with shared tribes on, if any of its tribes clashes with
+  the cluster's (a player already in a different cluster tribe, or a
+  tribe name already taken), ALL tribes on this server are wiped.
+  Buildings and tames go to each tribe's owner. The first server of a
+  cluster never clashes." So a change that puts shared tribes in force
+  (`weave_data` and `share_tribes` on with a cluster, where they were not
+  all, or a move to another cluster while they are) is refused with 409
+  `share_tribes_unconfirmed`, whose message is that warning, unless it
+  carries `confirm_share_tribes: true`; a create that sets all three needs
+  it too. Setting `share_tribes` while `weave_data` is off needs nothing:
+  the change that then turns `weave_data` on does. The page asks with the
+  warning and sends the change again on a yes; the command line takes
+  `--confirm-share-tribes`.
+- **Who may.** Both are an admin's. The site role may send neither, nor
+  `confirm_share_tribes` (403): whether a server trades with its cluster
+  and whether its tribes may be wiped are choices made on the box.
+- **The switches are ESM's own.** `-ClusterEnabled`, `-ClusterDir`,
+  `-ClusterDirOverride` (ARK's name for the folder, which the game also
+  reads) and `-ClusterShareTribes` are reserved: no rule and no extra
+  argument may name them, so nothing turns Weave Data on, points a server
+  at another folder or shares tribes behind those two settings. The
+  tuning of Weave Data (upload expiry, limits, what may be uploaded or
+  downloaded, the hold, the servers uploads are accepted from) is rules,
+  `-Cluster<Key>=`, in the catalog's `cluster` group (see
+  [Game settings](#game-settings)); they matter only with Weave Data on.
+- **Kept beside the settings.** `weave_data` and `share_tribes` are in
+  `instances/<name>/weave-data.json`, not in `instance.json`: an earlier
+  release reads `instance.json` with every unknown field refused and could
+  not start the instance if they were there. That release never opens the
+  file, so after going back it starts the server without Weave Data, the
+  safe way round. A file that cannot be read leaves both off (logged). An
+  instance with `weave_data` on and no cluster (an earlier release cleared
+  it) carries the warning `weave_data_without_cluster`, and its server is
+  given no Weave Data switch.
+- **The cluster list** (`GET /api/v1/clusters`) names, for each cluster,
+  the instances with Weave Data on and those with shared tribes too: the
+  game needs shared tribes the same on every server of a cluster.
+
+### Cluster snapshots
+
+The folder of a cluster holds what players uploaded and have not
+downloaded yet, characters on their way between servers, the ledger of
+every move and the cluster's signing key. It belongs to no instance, so no
+instance backup holds it. ESM looks 5 minutes after it starts and then
+every hour, and once a day copies the
+folder of each cluster in use (an instance has Weave Data on in it, and a
+server made its folder) into `backups/_clusters/<cluster>/<UTC time>-daily/`:
+`cluster.tar.gz` (every file and folder below it, inside one folder named
+after the cluster) and `meta.json` (time, files, sizes). It is written in
+a `.tmp-` folder and renamed into place once whole, so a listed snapshot
+is complete; a failed one is tried again at the next look, and what an
+unfinished one left is cleared. The copy is taken while the servers run,
+file by file, so it is not one moment of the folder: the game writes each
+file whole under a new name and renames it, so a file is the one before
+or the one after; one that shrinks while it is copied is padded and named
+in the snapshot's `changed` list. Links, anything that is neither a file
+nor a folder, folders more than 16 deep and files that cannot be read are
+left out and named in `skipped`. A link is never followed: a folder is
+opened only as the plain folder that was looked at, and a file only when
+the file opened is the one looked at.
+
+Snapshots are kept `cluster_snapshot_days` (14 by default); the newest
+of each cluster always stays whatever its age, so a cluster no longer in
+use keeps its last one. They are listed by `GET /api/v1/cluster-snapshots`
+(`?cluster=` for one; any reader), `esm cluster-snapshots`, and on the
+Clusters screen (the newest of each).
+
+A snapshot is **never** put back by ESM, and there is no call, command or
+button that puts a whole one back: the folder holds entries that were
+downloaded since, and putting it back would hand them out again (a dupe).
+Nor can a snapshot be downloaded through ESM, because it holds
+`cluster.key`, which must stay on the box. An admin who needs one entry
+back takes it out of the archive on the box by hand, as the game's admin
+guide says, and gives it back in the game with
+`Durinn.Cluster restore <entry>`, which checks the cluster's ledger first.
+
 ## Log retention
 
 The logs of a game server hold what its players did and said: the server
@@ -2218,7 +2365,8 @@ the box.
   five of them) and lists the fields it may change, and nothing in it is
   changed, those it may change included: `extra_args`, `limits`,
   `bind_ip`, `ports`, `secret_delivery`, `build` (which is changed by an
-  update), and every field added to the call later. Those reach the
+  update), `weave_data`, `share_tribes` and `confirm_share_tribes` (see
+  [Weave Data](#weave-data)), and every field added to the call later. Those reach the
   server's command line or the box, and stay the admin's. The list is an
   allow list, `sitePatchFields` in `internal/api/site.go`, checked twice.
   First on the keys exactly as the caller wrote them, before anything is
@@ -2331,6 +2479,15 @@ the box.
   the result of the last update with a way back (ESM records neither),
   whether players can reach the box from outside, and a budget for all
   game servers together.
+- **Weave Data.** A server's settings screen has two boxes under Basics,
+  Weave Data and shared tribes, with the warning of shared tribes in full
+  beside the second. Saving a change that puts shared tribes in force
+  gets the API's refusal (409 `share_tribes_unconfirmed`); the script then
+  asks with that warning (`window.confirm`) and sends the change again with
+  `confirm_share_tribes`, on the same revision, only on a yes. The Clusters
+  screen marks the servers with Weave Data or shared tribes on and names
+  each cluster's newest snapshot. There is no button that puts a snapshot
+  back or downloads one (see [Weave Data](#weave-data)).
 - **Game settings.** A server's settings screen has a field for every
   setting of the [catalog](#game-settings), by group, made from
   `GET /api/v1/game-settings`: a choice for a `bool` or an `enum` (with
@@ -2459,7 +2616,7 @@ list | status [name]
 create <name> [--build V] [--channel C] [--map M] [--world W] [--display-name N]
        [--cluster C] [--game-port P] [--query-port P] [--bind IP] [--max-players N]
        [--set Key=Value ...] [--arg -X=Y ...] [--secret-delivery file|command_line]
-       [--official]
+       [--official] [--weave-data [--share-tribes [--confirm-share-tribes]]]
 delete <name> [--purge-backups]
 start | stop | restart <name>
 secret <name> server-password|admin-password|announcements-token|problem-report-token|
@@ -2467,7 +2624,9 @@ secret <name> server-password|admin-password|announcements-token|problem-report-
        (the value on standard input)
 steam-token <name> create|replace|delete
 steam-api-key set|clear|status   (set: the key on standard input)
-game-settings [--group access|world|chat|reports]
+game-settings [--group access|world|chat|reports|cluster]
+weave-data <name> on|off [--share-tribes=true|false] [--confirm-share-tribes]
+cluster-snapshots [--cluster C]
 logs <name> [-n N] [-f] [--console]
 build install <folder|archive|https-url|steam:<source>> [--sha256 HEX] | build list | build prune
 build manifest <folder> --version V [--channel C] --executable linux=<path> [--default-map M] [--commit C]
@@ -2513,6 +2672,12 @@ standard input, never from an argument, which would end up in the shell
 history and in the process list. So does `esm steam-api-key set`.
 `esm delete` refuses a running instance (409) and prints a WARNING with the
 Steam id when the instance's Steam game server account was not deleted.
+`esm weave-data` turns Weave Data of an instance on or off and, with
+`--share-tribes`, shared tribes; a change that puts shared tribes in force
+is refused with the warning and the flag to add until it is repeated with
+`--confirm-share-tribes`. `esm cluster-snapshots` says in one line how
+many snapshots there are, of which clusters, and the newest of each
+(`--json` for the list).
 
 `serve` logs JSON to stderr. On SIGINT or SIGTERM it stops accepting
 requests, ends event streams, stops watching and scheduling, flushes the
@@ -2617,6 +2782,12 @@ are marked CONFIRMED or UNCONFIRMED. A first real server ran on a Linux host
   know. A cluster set or changed follows the rules for values on the
   command line, and the switch is ESM's own (a rule or extra argument may
   not name it).
+- Weave Data (`-ClusterEnabled=True`, `-ClusterDir=<root>/clusters`,
+  `-ClusterShareTribes=True` and the `-Cluster<Key>=` tuning rules; see
+  [Weave Data](#weave-data)): the game's reader (EchoesOfDurinn#668) is not
+  released yet, and no two real servers have shared a folder through ESM.
+  The game's names and limits are taken from its source
+  (`DurinnClusterConfig.cpp`).
 - Steam's Web API (`IGameServersService`) as ESM calls it: no test has
   called the real one (see
   [Official instances](#official-instances-and-steam-game-server-accounts)).

@@ -28,6 +28,7 @@ const (
 	GroupWorld   = "world"
 	GroupChat    = "chat"
 	GroupReports = "reports"
+	GroupCluster = "cluster"
 )
 
 // Types of game settings.
@@ -102,6 +103,34 @@ func boolSetting(group, key, label, def, help string) GameSetting {
 	return GameSetting{Key: key, Group: group, Label: label, Type: TypeBool, Default: def, Help: help}
 }
 
+// clusterSwitch is the switch the game reads a key of its [DurinnCluster]
+// settings by on its command line: "Cluster" and the key.
+func clusterSwitch(key string) string { return "Cluster" + key }
+
+// clusterSeconds is a Weave Data time in whole seconds, from 0 to max.
+func clusterSeconds(key, label, def string, max float64, help string) GameSetting {
+	return GameSetting{Key: clusterSwitch(key), Group: GroupCluster, Label: label, Type: TypeInt, Default: def, Min: num(0), Max: num(max),
+		Unit: "seconds", Help: help}
+}
+
+// clusterCount is a Weave Data whole number from min to max.
+func clusterCount(key, label, def string, min, max float64, unit, help string) GameSetting {
+	return GameSetting{Key: clusterSwitch(key), Group: GroupCluster, Label: label, Type: TypeInt, Default: def, Min: num(min), Max: num(max),
+		Unit: unit, Help: help}
+}
+
+// clusterOnOff is a Weave Data setting that is on or off, off by default.
+// It is an enum of True and False, not a bool: the game reads only True,
+// False, 1 and 0 there (in any case), not the yes and no that a bool of
+// this catalog takes, and would ignore those with a warning in its log.
+func clusterOnOff(key, label, help string) GameSetting {
+	return GameSetting{Key: clusterSwitch(key), Group: GroupCluster, Label: label, Type: TypeEnum, Default: "False",
+		Choices: []Choice{{"True", "On"}, {"False", "Off"}}, Help: help}
+}
+
+// The year of the game's limits for Weave Data times (365 days).
+const clusterYear = 365 * 86400
+
 var settingGroups = []SettingGroup{
 	{ID: GroupAccess, Title: "Identity and access",
 		Note: "Read at every start of the server. The Steam login token is kept with the passwords: it is never shown, and reaches the server the way the passwords do."},
@@ -111,6 +140,8 @@ var settingGroups = []SettingGroup{
 		Note: "Read at every start of the server."},
 	{ID: GroupReports, Title: "Announcements and reports",
 		Note: "Read at every start of the server. The two tokens are kept with the passwords: they are never shown, and reach the server the way the passwords do."},
+	{ID: GroupCluster, Title: "Weave Data (cluster)",
+		Note: "Read at every start of the server. They matter only while Weave Data is on for this server (weave_data, with a cluster). Each server of a cluster applies its own values; the game warns in its log when they differ between the servers of one cluster."},
 }
 
 var gameSettings = []GameSetting{
@@ -187,6 +218,48 @@ var gameSettings = []GameSetting{
 		Help: "Web address problem reports are uploaded to. Not set: reports stay on the server."},
 	{Key: "ProblemReportToken", Group: GroupReports, Label: "Problem report token", Type: TypeString, Secret: true, SecretField: "problem_report_token",
 		Help: "Token sent with each problem report."},
+
+	// Weave Data (EchoesOfDurinn#375, the game's CLUSTER-TRANSFER.md
+	// section 3): each is read as -Cluster<Key>= with the game's limits
+	// (DurinnClusterConfig.cpp). The switches that turn Weave Data on, name
+	// its folder and share tribes are ESM's own (reserved), set from the
+	// instance's weave_data and share_tribes, never as rules.
+	clusterSeconds("ItemUploadExpirySeconds", "Item upload expiry", "86400", 10*clusterYear,
+		"How long an uploaded item can be downloaded before it expires. An expired upload is moved aside, not deleted (see Expired uploads kept). 0: never."),
+	clusterSeconds("TameUploadExpirySeconds", "Tame upload expiry", "86400", 10*clusterYear,
+		"How long an uploaded tame can be downloaded before it expires. 0: never."),
+	clusterSeconds("CharacterUploadExpirySeconds", "Character upload expiry", "0", 10*clusterYear,
+		"How long an uploaded character can be downloaded before it expires. 0: never."),
+	clusterSeconds("TameReuploadCooldownSeconds", "Tame upload cooldown", "0", clusterYear,
+		"Wait before a tame that arrived on this server can be uploaded again. 0: no wait."),
+	clusterCount("MaxUploadedItems", "Most uploaded items", "50", 0, 10000, "stacks",
+		"Item stacks a player may hold in Weave Data at once."),
+	clusterCount("MaxUploadedTames", "Most uploaded tames", "20", 0, 1000, "tames",
+		"Tames a player may hold in Weave Data at once."),
+	clusterOnOff("PreventUploadItems", "No item uploads", "Players cannot upload items from this server."),
+	clusterOnOff("PreventUploadTames", "No tame uploads", "Players cannot upload tames from this server."),
+	clusterOnOff("PreventUploadCharacters", "No character uploads", "Players cannot upload their characters from this server, so they cannot travel from it."),
+	clusterOnOff("PreventDownloadItems", "No item downloads", "Players cannot download items to this server."),
+	clusterOnOff("PreventDownloadTames", "No tame downloads", "Players cannot download tames to this server."),
+	clusterOnOff("PreventDownloadCharacters", "No character downloads", "Characters cannot arrive on this server from the cluster."),
+	clusterOnOff("NoDownloads", "No downloads", "Nothing can be downloaded to this server: no items, tames or characters."),
+	clusterCount("ExpiredKeepDays", "Expired uploads kept", "30", 1, 3650, "days",
+		"Days an expired upload is kept aside, where an admin can give it back with the game's admin command Durinn.Cluster restore, before it is deleted."),
+	clusterCount("ArchiveKeepDays", "Finished downloads kept", "30", 1, 3650, "days",
+		"Days a finished download is kept in the cluster's archive, for support and for looking into duplicates."),
+	clusterCount("CharacterHistory", "Character history", "5", 0, 100, "versions",
+		"Earlier versions of each character that are kept when it is overwritten or uploaded, which an admin can restore. 0: none."),
+	clusterSeconds("UploadCombatLockoutSeconds", "Upload combat lockout", "0", 86400,
+		"Time after a player was hurt during which they cannot upload, so they cannot flee a fight through a gate. 0: off."),
+	{Key: clusterSwitch("UploadSaveMinGapSeconds"), Group: GroupCluster, Label: "Upload save gap", Type: TypeFloat, Default: "5", Min: num(0), Max: num(600),
+		Unit: "seconds", Help: "Shortest time between two world saves that the server starts to make uploads safe; a longer gap only delays downloads on other servers."},
+	clusterSeconds("UploadHoldSeconds", "Upload hold", "0", 7*86400,
+		"How long an item or tame must have been held before it can be uploaded (see Upload hold applies to). 0: off."),
+	{Key: clusterSwitch("UploadHoldScope"), Group: GroupCluster, Label: "Upload hold applies to", Type: TypeEnum, Default: "Foreign",
+		Choices: []Choice{{"Foreign", "What came from someone else"}, {"All", "Everything"}},
+		Help:    "What the upload hold delays: only what came from someone else (a trade, a pickup, a claimed tame), or everything that entered the inventory."},
+	{Key: clusterSwitch("AcceptUploadsFrom"), Group: GroupCluster, Label: "Accept uploads from", Type: TypeList, Default: "*", MaxLength: 2000,
+		Help: "The server keys (GUIDs, separated by commas) of the servers whose uploads this server lets players download, or * for every server of the cluster."},
 }
 
 // GameSettingGroups returns the groups of the catalog, in the order they

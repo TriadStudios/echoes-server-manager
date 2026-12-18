@@ -58,8 +58,11 @@ var funcs = template.FuncMap{
 	},
 	// hint and helpmore split a setting's help: its first sentence is
 	// shown under the field, the rest when the reader asks for more.
-	"hint":     func(help string) string { first, _ := splitHelp(help); return first },
-	"helpmore": func(help string) string { _, rest := splitHelp(help); return rest },
+	"hint": func(help string) string { first, _ := splitHelp(help); return first },
+	// shareTribesWarning is what shared tribes can do to a server's tribes,
+	// as the API says it.
+	"shareTribesWarning": func() string { return gameserver.ShareTribesWarning },
+	"helpmore":           func(help string) string { _, rest := splitHelp(help); return rest },
 }
 
 // splitHelp splits a help text after its first sentence: first is that

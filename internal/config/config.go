@@ -59,6 +59,12 @@ const (
 	// LogRetentionDays has the same limit).
 	DefaultLogRetentionDays = 90
 	MaxLogRetentionDays     = 3650
+	// DefaultClusterSnapshotDays is how many days the daily snapshots of
+	// the Weave Data folders of clusters are kept when
+	// cluster_snapshot_days is not set, and MaxClusterSnapshotDays the most
+	// it may be set to.
+	DefaultClusterSnapshotDays = 14
+	MaxClusterSnapshotDays     = 3650
 	// DefaultRootName is the folder under the user's home used when neither
 	// --root nor ESM_ROOT is given. A service install would pass
 	// --root /opt/durinn instead.
@@ -180,6 +186,13 @@ type Config struct {
 	// applies and it is not written to the file, so an older ESM still
 	// reads the file.
 	LogRetentionDays *int `json:"log_retention_days,omitempty"`
+	// ClusterSnapshotDays is how many days the daily snapshots of the
+	// shared Weave Data folders of clusters are kept (see instances,
+	// clustersnapshot.go): a snapshot older than that is deleted, but the
+	// newest of each cluster always stays. 1 to MaxClusterSnapshotDays.
+	// Unset, DefaultClusterSnapshotDays applies and it is not written to
+	// the file, so an older ESM still reads the file.
+	ClusterSnapshotDays *int `json:"cluster_snapshot_days,omitempty"`
 
 	// Root is the ESM root this config was loaded from. Not stored.
 	Root string `json:"-"`
@@ -292,6 +305,17 @@ func (c *Config) LogRetention() time.Duration {
 	return time.Duration(days) * 24 * time.Hour
 }
 
+// ClusterSnapshotKeep is how long the snapshots of the Weave Data folders
+// of clusters are kept: cluster_snapshot_days, or DefaultClusterSnapshotDays
+// when it is not set, in days of 24 hours.
+func (c *Config) ClusterSnapshotKeep() time.Duration {
+	days := DefaultClusterSnapshotDays
+	if c.ClusterSnapshotDays != nil {
+		days = *c.ClusterSnapshotDays
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
 // DefaultImportDir is the import folder inside the root.
 const DefaultImportDir = "imports"
 
@@ -386,6 +410,9 @@ func (c *Config) Validate() error {
 	}
 	if d := c.LogRetentionDays; d != nil && (*d < 0 || *d > MaxLogRetentionDays) {
 		return fmt.Errorf("config: log_retention_days must be 0 (keep the logs of game servers for ever) to %d", MaxLogRetentionDays)
+	}
+	if d := c.ClusterSnapshotDays; d != nil && (*d < 1 || *d > MaxClusterSnapshotDays) {
+		return fmt.Errorf("config: cluster_snapshot_days must be 1 to %d", MaxClusterSnapshotDays)
 	}
 	if c.SteamAppID != "" && !steamAppIDRe.MatchString(c.SteamAppID) {
 		return errors.New("config: steam_app_id must be the app id's digits (1 to 10 of them)")

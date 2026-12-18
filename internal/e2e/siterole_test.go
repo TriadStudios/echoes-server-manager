@@ -110,6 +110,7 @@ var siteCases = map[string]siteCase{
 	"GET /api/v1/instances/{name}/backups/{id}/download": answers(404, "not_found"),
 	"GET /api/v1/events":                                 answers(200, ""),
 	"GET /api/v1/clusters":                               answers(200, ""),
+	"GET /api/v1/cluster-snapshots":                      answers(200, ""),
 	"GET /api/v1/game-settings":                          answers(200, ""),
 	"GET /api/v1/tokens":                                 refused(),
 	"POST /api/v1/tokens":                                refused(),

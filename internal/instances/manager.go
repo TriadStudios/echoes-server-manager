@@ -75,6 +75,11 @@ type Options struct {
 	// swept of files older than log_retention_days (default an hour); the
 	// first sweep runs when Resume is called. See retention.go.
 	LogSweepInterval time.Duration
+	// ClusterSnapshotInterval is how often ESM looks whether a snapshot of
+	// a cluster's Weave Data folder is due (default an hour); the first
+	// look is 5 minutes after Resume is called, or this long when it is
+	// shorter. See clustersnapshot.go.
+	ClusterSnapshotInterval time.Duration
 	// ProbeTimeout bounds one query-port probe (default 200ms).
 	ProbeTimeout time.Duration
 	// Now is the clock (default time.Now).
@@ -116,6 +121,10 @@ type View struct {
 	// instance (an official instance), null when it has none. Its login
 	// token is the secret steam_login_token, never shown.
 	SteamAccount *SteamAccount `json:"steam_account"`
+	// WeaveData and ShareTribes are the instance's Weave Data settings (see
+	// weave.go), which are kept beside instance.json.
+	WeaveData   bool `json:"weave_data"`
+	ShareTribes bool `json:"share_tribes"`
 }
 
 // LogLine is the data of a "log" event.
@@ -264,6 +273,9 @@ func New(opts Options) (*Manager, error) {
 	if opts.LogSweepInterval <= 0 {
 		opts.LogSweepInterval = DefaultLogSweepInterval
 	}
+	if opts.ClusterSnapshotInterval <= 0 {
+		opts.ClusterSnapshotInterval = DefaultClusterSnapshotInterval
+	}
 	if opts.ProbeTimeout <= 0 {
 		opts.ProbeTimeout = 200 * time.Millisecond
 	}
@@ -312,6 +324,12 @@ func New(opts Options) (*Manager, error) {
 		if in.Name != e.Name() {
 			m.log.Warn("skipping instance whose name does not match its folder", "folder", e.Name(), "name", in.Name)
 			continue
+		}
+		// Weave Data that cannot be read stays off: its server trades with
+		// no cluster until the file is put right and ESM starts again.
+		if in.Weave, err = m.readWeave(in.Name); err != nil {
+			m.log.Warn("cannot read the Weave Data settings of an instance; Weave Data stays off for it", "instance", in.Name, "err", err)
+			in.Weave = WeaveSettings{}
 		}
 		r := &rt{name: in.Name, cfg: in, revision: m.loadRevision(in.Name)}
 		sec, err := m.readSecrets(in.Name)
@@ -394,6 +412,9 @@ func (m *Manager) Resume() error {
 	}
 	if m.track() {
 		go m.logSweepLoop()
+	}
+	if m.track() {
+		go m.clusterSnapshotLoop()
 	}
 	return nil
 }
@@ -536,7 +557,8 @@ func (m *Manager) publishState(name string, st Status, hidden bool) {
 
 func (m *Manager) view(in *rt) View {
 	in.mu.Lock()
-	v := View{Instance: in.cfg.clone(), Revision: in.revision, Status: in.status, Scheduled: m.scheduledLocked(in)}
+	v := View{Instance: in.cfg.clone(), Revision: in.revision, Status: in.status, Scheduled: m.scheduledLocked(in),
+		WeaveData: in.cfg.Weave.WeaveData, ShareTribes: in.cfg.Weave.ShareTribes}
 	serverID := in.serverID
 	auto := in.auto
 	in.mu.Unlock()
@@ -577,6 +599,9 @@ func (m *Manager) warnings(v View, longLine bool) []string {
 	}
 	if longLine {
 		w = append(w, WarnCommandLineTooLong)
+	}
+	if v.Weave.WeaveData && v.Cluster == "" {
+		w = append(w, WarnWeaveDataWithoutCluster)
 	}
 	return w
 }
@@ -738,6 +763,9 @@ func (m *Manager) create(req CreateRequest) (*rt, error) {
 	if err := in.checkChanges(nil, now); err != nil {
 		return nil, err
 	}
+	if err := in.checkWeave(nil, req.ConfirmShareTribes); err != nil {
+		return nil, err
+	}
 	ports, err := m.allocPortsLocked(in.BindIP, in.Ports, "", nil)
 	if err != nil {
 		return nil, err
@@ -748,6 +776,14 @@ func (m *Manager) create(req CreateRequest) (*rt, error) {
 	}
 	for _, d := range []string{dataDir(in.Name), instDir(in.Name) + "/run"} {
 		if err := m.st.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	// Weave Data that is on is written first: an instance.json without it
+	// would load with it off.
+	if in.Weave != (WeaveSettings{}) {
+		if err := m.storeWeave(in.Name, in.Weave); err != nil {
+			m.st.RemoveAll(instDir(in.Name))
 			return nil, err
 		}
 	}
@@ -834,6 +870,9 @@ func (m *Manager) PatchIf(name string, req PatchRequest, cond Condition) (v View
 	if err := cfg.checkChanges(&old, m.now()); err != nil {
 		return View{}, false, err
 	}
+	if err := cfg.checkWeave(&old, req.ConfirmShareTribes); err != nil {
+		return View{}, false, err
+	}
 	secrets, err := m.readSecrets(name)
 	if err != nil {
 		return View{}, false, err
@@ -900,7 +939,21 @@ func (m *Manager) PatchIf(name string, req PatchRequest, cond Condition) (v View
 	if err := m.storeRevision(name, revision+1); err != nil {
 		return View{}, false, err
 	}
+	// The Weave Data settings, when they change, before the settings: when
+	// instance.json then cannot be written, the ones before are put back,
+	// so that neither file holds a change the instance does not show.
+	weaveChanged := cfg.Weave != old.Weave
+	if weaveChanged {
+		if err := m.storeWeave(name, cfg.Weave); err != nil {
+			return View{}, false, err
+		}
+	}
 	if err := m.st.WriteJSON(instFile(name), cfg, 0o600); err != nil {
+		if weaveChanged {
+			if rerr := m.storeWeave(name, old.Weave); rerr != nil {
+				m.log.Warn("cannot put back the Weave Data settings of an instance after a failed change", "instance", name, "err", rerr)
+			}
+		}
 		return View{}, false, err
 	}
 	in.mu.Lock()
@@ -1235,22 +1288,40 @@ func (m *Manager) storeRevision(name string, rev int64) error {
 type Cluster struct {
 	Name      string   `json:"name"`
 	Instances []string `json:"instances"`
+	// WeaveData are the instances of the cluster with Weave Data on, and
+	// ShareTribes those of them with shared tribes on as well (see
+	// weave.go). The game needs shared tribes the same on every server of
+	// a cluster.
+	WeaveData   []string `json:"weave_data"`
+	ShareTribes []string `json:"share_tribes"`
 }
 
 // Clusters lists the clusters named by instances, sorted by name.
 func (m *Manager) Clusters() []Cluster {
-	byName := map[string][]string{}
+	byName := map[string]*Cluster{}
 	for _, in := range m.all() {
 		in.mu.Lock()
-		c := in.cfg.Cluster
+		c, w := in.cfg.Cluster, in.cfg.Weave
 		in.mu.Unlock()
-		if c != "" {
-			byName[c] = append(byName[c], in.name)
+		if c == "" {
+			continue
+		}
+		cl := byName[c]
+		if cl == nil {
+			cl = &Cluster{Name: c, Instances: []string{}, WeaveData: []string{}, ShareTribes: []string{}}
+			byName[c] = cl
+		}
+		cl.Instances = append(cl.Instances, in.name)
+		if w.WeaveData {
+			cl.WeaveData = append(cl.WeaveData, in.name)
+			if w.ShareTribes {
+				cl.ShareTribes = append(cl.ShareTribes, in.name)
+			}
 		}
 	}
 	out := []Cluster{}
-	for name, list := range byName {
-		out = append(out, Cluster{Name: name, Instances: list})
+	for _, cl := range byName {
+		out = append(out, *cl)
 	}
 	slices.SortFunc(out, func(a, b Cluster) int {
 		if a.Name < b.Name {

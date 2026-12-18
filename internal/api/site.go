@@ -85,8 +85,10 @@ func (c *call) adminOnlyIf(asked bool, msg string) error {
 // request later is refused to the site role until it is put here (a test
 // fails until every field of the request is classified). The fields that
 // shape the server's command line or its host (extra_args, limits,
-// bind_ip, ports, secret_delivery) and the build (changed by an update)
-// are not on it. Some on it reach the command line as values (the display
+// bind_ip, ports, secret_delivery), the build (changed by an update) and
+// Weave Data (weave_data, share_tribes and confirm_share_tribes: whether a
+// server trades with its cluster, and whether its tribes may be wiped, are
+// an operator's choices on the box) are not on it. Some on it reach the command line as values (the display
 // name, world, map, rules and the cluster, as -ClusterId): each is checked
 // by the rules for values on the command line, for every caller. Names are
 // the JSON keys exactly as written; admins are not limited by it.

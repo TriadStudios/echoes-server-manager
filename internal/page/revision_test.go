@@ -124,7 +124,7 @@ func TestSettingsSaveIsConditionalInTheScript(t *testing.T) {
 	}
 	js := string(b)
 	for _, need := range []string{
-		"settingsSave(inst(name), f.dataset.revision, body(), { call: call })",
+		"settingsSave(inst(name), f.dataset.revision, body(), { call: call, confirm: confirmShareTribes })",
 		"e.status === 412 && e.code === 'changed'",
 		"'If-Match': '\"' + n + '\"'",
 		"async function call(method, path, body, headers) {",
@@ -161,8 +161,9 @@ const settingsSaveDriver = `
   for (var i = 0; i < ARGS.length; i++) {
     var a = ARGS[i];
     var calls = [];
+    var asked = [];
     var n = 0;
-    var io = { call: function (method, path, body, headers) {
+    var io = { confirm: function (m) { asked.push(m); return a.confirm === true; }, call: function (method, path, body, headers) {
       calls.push({ method: method, path: path, body: body, headers: headers || null });
       var ans = a.answers[n++] || {};
       if (ans.fail) {
@@ -175,7 +176,7 @@ const settingsSaveDriver = `
     } };
     var res = null, threw = null;
     try { res = await settingsSave(a.base, a.revision, a.parts, io); } catch (e) { threw = { status: e.status, code: e.code }; }
-    out.push({ res: res, threw: threw, calls: calls });
+    out.push({ res: res, threw: threw, calls: calls, asked: asked });
   }
   process.stdout.write(JSON.stringify(out));
 })();
@@ -197,6 +198,7 @@ type saveScenario struct {
 	Revision any            `json:"revision"`
 	Parts    map[string]any `json:"parts"`
 	Answers  []any          `json:"answers"`
+	Confirm  bool           `json:"confirm"` // the answer to a question
 
 	changed bool
 	saved   []string
@@ -216,6 +218,7 @@ type saveRun struct {
 		Code   string `json:"code"`
 	} `json:"threw"`
 	Calls []saveCall `json:"calls"`
+	Asked []string   `json:"asked"`
 }
 
 func sameCalls(a, b []saveCall) bool {
@@ -244,6 +247,7 @@ func TestSettingsSaveInTheScript(t *testing.T) {
 	node := nodeOrSkip(t, "settingsSave")
 	prog := scriptBlock(t, "settingsSave")
 	changeBody := map[string]any{"display_name": "Alpha", "rules": map[string]any{"A": "b"}}
+	confirmed := map[string]any{"display_name": "Alpha", "rules": map[string]any{"A": "b"}, "confirm_share_tribes": true}
 	secretsBody := map[string]any{"server_password": "join me 7"}
 	ok := func(rev int) any { return map[string]any{"body": map[string]any{"revision": rev}} }
 	fail := func(status int, code string) any {
@@ -298,6 +302,16 @@ func TestSettingsSaveInTheScript(t *testing.T) {
 			saved:   []string{"settings", "passwords"}, calls: []saveCall{patch("4"), {"PUT", base + "/secrets", secretsBody, nil}}},
 		{Name: "a revision as a number", Base: base, Revision: 7, Parts: parts(changeBody, nil), Answers: []any{ok(8)},
 			saved: []string{"settings"}, calls: []saveCall{patch("7")}},
+		// Shared tribes are sent again, confirmed and on the same
+		// revision, only on a yes; on a no nothing more is sent.
+		{Name: "shared tribes confirmed", Base: base, Revision: "4", Parts: parts(changeBody, secretsBody), Confirm: true,
+			Answers: []any{fail(409, "share_tribes_unconfirmed"), ok(5), ok(6)}, saved: []string{"settings", "passwords"},
+			calls: []saveCall{patch("4"), {"PATCH", base, confirmed, ifm("4")}, put("5")}},
+		{Name: "shared tribes not confirmed", Base: base, Revision: "4", Parts: parts(changeBody, secretsBody),
+			Answers: []any{fail(409, "share_tribes_unconfirmed")}, threw: true, status: 409, calls: []saveCall{patch("4")}},
+		{Name: "a confirmed change refused as changed", Base: base, Revision: "4", Parts: parts(changeBody, nil), Confirm: true,
+			Answers: []any{fail(409, "share_tribes_unconfirmed"), fail(412, "changed")}, changed: true, saved: []string{},
+			calls: []saveCall{patch("4"), {"PATCH", base, confirmed, ifm("4")}}},
 	}
 	arg, _ := json.Marshal(scenarios)
 	cmd := exec.Command(node, "-")
@@ -323,6 +337,9 @@ func TestSettingsSaveInTheScript(t *testing.T) {
 		}
 		if !sameCalls(g.Calls, c.calls) {
 			t.Errorf("%s: calls\n%+v\nwant\n%+v", c.Name, g.Calls, c.calls)
+		}
+		if asked := strings.HasPrefix(c.Name, "shared tribes") || strings.HasPrefix(c.Name, "a confirmed"); asked != (len(g.Asked) == 1) {
+			t.Errorf("%s: asked %q", c.Name, g.Asked)
 		}
 	}
 }

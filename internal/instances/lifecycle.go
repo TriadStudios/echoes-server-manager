@@ -131,6 +131,13 @@ func (m *Manager) launch(ctx context.Context, in *rt, why string, autoRestart bo
 	if err := m.st.MkdirAll(dataDir(cfg.Name), 0o700); err != nil {
 		return nil, err
 	}
+	// The folder the servers of the cluster share, made for the game, which
+	// makes its files in it, only readable by ESM's own account.
+	if l.ClusterDir != "" {
+		if err := m.st.MkdirAll(clusterDir(cfg.Cluster), 0o700); err != nil {
+			return nil, fmt.Errorf("make the shared folder of cluster %s: %w", cfg.Cluster, err)
+		}
+	}
 	if err := m.st.WriteFile(runSecretsFile(cfg.Name), given.File(), 0o600); err != nil {
 		return nil, err
 	}
@@ -234,12 +241,13 @@ func (m *Manager) launch(ctx context.Context, in *rt, why string, autoRestart bo
 }
 
 // launchOf is everything ESM puts on the command line of cfg's server: its
-// settings, the folders of the instance and, with command-line delivery,
-// the secrets sec. mapName is the map the server loads. Nothing is written
-// or looked up for it.
+// settings, the folders of the instance, with Weave Data on the folder the
+// servers of a cluster share, and, with command-line delivery, the secrets
+// sec. mapName is the map the server loads. Nothing is written or looked up
+// for it (launch makes the shared folder).
 func (m *Manager) launchOf(cfg Instance, sec Secrets, mapName string) (gameserver.Launch, error) {
-	var abs [3]string
-	for i, rel := range []string{dataDir(cfg.Name), serverLog(cfg.Name), runSecretsFile(cfg.Name)} {
+	var abs [4]string
+	for i, rel := range []string{dataDir(cfg.Name), serverLog(cfg.Name), runSecretsFile(cfg.Name), clustersDir} {
 		p, err := m.st.Abs(rel)
 		if err != nil {
 			return gameserver.Launch{}, err
@@ -255,6 +263,11 @@ func (m *Manager) launchOf(cfg Instance, sec Secrets, mapName string) (gameserve
 		MaxPlayers: cfg.MaxPlayers, ServerName: name, WorldName: cfg.World, Listed: cfg.Listed, Rules: cfg.Rules,
 		UserDir: abs[0], LogFile: abs[1], Delivery: cfg.SecretDelivery, SecretsFile: abs[2],
 		ClusterID: cfg.Cluster, ExtraArgs: cfg.ExtraArgs,
+	}
+	// Weave Data needs a cluster (see weave.go); one stored without is
+	// passed nothing.
+	if cfg.Weave.WeaveData && cfg.Cluster != "" {
+		l.WeaveData, l.ShareTribes, l.ClusterDir = true, cfg.Weave.ShareTribes, abs[3]
 	}
 	if cfg.SecretDelivery == gameserver.DeliveryCommandLine {
 		l.Secrets = sec.forServer()
@@ -311,7 +324,7 @@ func enDashIn(cfg Instance, l gameserver.Launch) []string {
 			}
 		}
 	}
-	if has(l.UserDir) || has(l.LogFile) || l.Delivery != gameserver.DeliveryCommandLine && has(l.SecretsFile) {
+	if has(l.UserDir) || has(l.LogFile) || l.Delivery != gameserver.DeliveryCommandLine && has(l.SecretsFile) || has(l.ClusterDir) {
 		out = append(out, "the folders of the instance (the path of ESM's root)")
 	}
 	// Whatever else Args may put on the line.

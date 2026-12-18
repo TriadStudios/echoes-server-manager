@@ -94,6 +94,52 @@ const MaxServerNameBytes = 63
 // CheckValue like every other value on the command line.
 const ClusterIDSwitch = "-ClusterId"
 
+// The Weave Data switches (EchoesOfDurinn#375, the game's
+// docs/design/CLUSTER-TRANSFER.md section 3). Weave Data is what the game
+// calls the cluster's uploads, downloads, character travel between its
+// servers and shared tribes. The game reads its cluster settings from
+// [DurinnCluster] in its ini files or from the command line as
+// -Cluster<Key>=Value, except the folder, whose switch keeps its own name.
+// ESM sets these four itself (they are reserved) and passes them only for an
+// instance with weave_data on and a cluster: an instance without passes
+// none of them, so its command line is what it was before ESM knew them.
+// UNCONFIRMED on a real host: the game's reader of them (EchoesOfDurinn#668)
+// has not shipped yet; a server that does not know them reads them as
+// switches it ignores.
+const (
+	// ClusterEnabledSwitch turns Weave Data on. The game runs it only when
+	// this is True AND the server has a cluster id; a cluster id alone only
+	// groups servers on the website. The game's default is False, and ESM
+	// never passes it unless an operator turned weave_data on: official
+	// servers already carry a cluster id, and must not start trading the
+	// moment a game build that knows the switch lands.
+	ClusterEnabledSwitch = "-ClusterEnabled"
+	// ClusterDirSwitch names the folder every server of a cluster shares:
+	// the game keeps <dir>/<cluster id>/ in it (the entries, the ledger and
+	// cluster.key, the cluster's signing secret). Its default is inside each
+	// server's own Saved folder, which is no use when every instance has a
+	// folder of its own (UserDirSwitch), so ESM passes one folder of its
+	// own for all of them.
+	ClusterDirSwitch = "-ClusterDir"
+	// ClusterDirOverrideSwitch is ARK's name for the same folder, which the
+	// game reads too when ClusterDirSwitch is absent. ESM never passes it;
+	// it is reserved so that no rule or extra argument can point a server
+	// at another folder.
+	ClusterDirOverrideSwitch = "-ClusterDirOverride"
+	// ClusterShareTribesSwitch gives the servers of a cluster one tribe
+	// list. When a server first starts with it on and any of its tribes
+	// clashes with the cluster's, the game wipes every tribe on that server
+	// (see ShareTribesWarning).
+	ClusterShareTribesSwitch = "-ClusterShareTribes"
+)
+
+// ShareTribesWarning is what an operator is told, and has to confirm,
+// before an instance's server is given ClusterShareTribesSwitch. It is the
+// game's rule (CLUSTER-TRANSFER.md section 11.6), in ESM's words.
+const ShareTribesWarning = "Shared tribes: when this server first starts with shared tribes on, if any of its tribes clashes with the cluster's " +
+	"(a player already in a different cluster tribe, or a tribe name already taken), ALL tribes on this server are wiped. " +
+	"Buildings and tames go to each tribe's owner. The first server of a cluster never clashes."
+
 // MultihomeSwitch is the engine's bind-address switch. ESM never passes it
 // and refuses it as a rule or an extra argument. CONFIRMED on a real host:
 // with it the server advertises the bind address where its Steam identity
@@ -124,6 +170,14 @@ type Launch struct {
 	// ClusterID is the instance's cluster, "" for none (see
 	// ClusterIDSwitch).
 	ClusterID string
+	// ClusterDir is the absolute path of the folder the servers of a
+	// cluster share, given with Weave Data on (see ClusterDirSwitch); ""
+	// passes no Weave Data switch at all. WeaveData passes
+	// ClusterEnabledSwitch, ShareTribes ClusterShareTribesSwitch; each only
+	// with a ClusterID and a ClusterDir.
+	ClusterDir  string
+	WeaveData   bool
+	ShareTribes bool
 	// Rules are game settings; each becomes -Key=Value, sorted by key. A
 	// list setting of the catalog is written as ListValue writes it.
 	// CONFIRMED: every key of the game's server settings works as a switch.
@@ -149,7 +203,8 @@ type Launch struct {
 // shell string. Order: the map, -unattended, -Port, -QueryPort,
 // -ServerName, -SteamServerName (the same name), -WorldName, -MaxPlayers,
 // -ListInBrowser, -UserDir, -abslog, -ClusterId (only with a cluster),
-// the rules sorted by key, the
+// -ClusterEnabled, -ClusterDir and -ClusterShareTribes (only with Weave
+// Data on, see weaveArgs), the rules sorted by key, the
 // passwords and tokens (the secrets file switch; or, with
 // DeliveryCommandLine, -Password, -AdminPassword, -AnnouncementsToken,
 // -ProblemReportToken and -SteamLoginToken when set), then the extra args.
@@ -182,6 +237,7 @@ func (l Launch) Args() []string {
 			argv = append(argv, s[0]+"="+s[1])
 		}
 	}
+	argv = append(argv, l.weaveArgs()...)
 	for _, k := range slices.Sorted(maps.Keys(l.Rules)) {
 		if v := switchValue(k, l.Rules[k]); v != "" {
 			argv = append(argv, "-"+k+"="+v)
@@ -208,6 +264,22 @@ func (l Launch) Args() []string {
 		}
 	}
 	return argv
+}
+
+// weaveArgs are the Weave Data switches of l, right after -ClusterId:
+// -ClusterEnabled=True, -ClusterDir=<folder> and, with ShareTribes,
+// -ClusterShareTribes=True. Without WeaveData, a cluster or a folder there
+// are none, and never one that says False: an instance with Weave Data off
+// gets the command line it had before ESM knew these switches.
+func (l Launch) weaveArgs() []string {
+	if !l.WeaveData || l.ClusterID == "" || l.ClusterDir == "" {
+		return nil
+	}
+	out := []string{ClusterEnabledSwitch + "=" + boolWord(true), ClusterDirSwitch + "=" + l.ClusterDir}
+	if l.ShareTribes {
+		out = append(out, ClusterShareTribesSwitch+"="+boolWord(true))
+	}
+	return out
 }
 
 // LeftOut names what Args leaves out because its value is empty: the rule
@@ -242,14 +314,19 @@ func boolWord(b bool) string {
 // extra argument naming it that an earlier version stored stays passed
 // after ESM's own, which the server reads first (see
 // instances.Instance.storedUnsafe). So is -ClusterId, which ESM sets from
-// the instance's cluster, from the release that passes it on.
+// the instance's cluster, from the release that passes it on. So are the
+// Weave Data switches, from the release that knows them: whether a server
+// trades with its cluster, which folder it shares and whether its tribes may
+// be wiped are an operator's choices made in weave_data and share_tribes,
+// which a rule (a website's site role may set rules) must not get around.
 var reserved = []string{
 	switchName(UnattendedSwitch), switchName(PortSwitch), switchName(QueryPortSwitch),
 	switchName(ServerNameSwitch), switchName(SteamServerNameSwitch), switchName(WorldNameSwitch), switchName(MaxPlayersSwitch),
 	switchName(ListInBrowserSwitch), switchName(UserDirSwitch), switchName(LogFileSwitch),
 	switchName(ServerPasswordSwitch), switchName(AdminPasswordSwitch), switchName(SecretsFileSwitch),
 	switchName(AnnouncementsTokenSwitch), switchName(ProblemReportTokenSwitch), switchName(SteamLoginTokenSwitch),
-	switchName(ClusterIDSwitch),
+	switchName(ClusterIDSwitch), switchName(ClusterEnabledSwitch), switchName(ClusterDirSwitch),
+	switchName(ClusterDirOverrideSwitch), switchName(ClusterShareTribesSwitch),
 }
 
 // switchName is a switch name as it is compared: lower case, no dashes in

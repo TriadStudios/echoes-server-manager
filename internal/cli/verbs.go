@@ -272,6 +272,9 @@ func (e *env) create(args []string) error {
 	fs.Var(&extra, "arg", "extra server argument like -X=Y (repeatable)")
 	fs.StringVar(&delivery, "secret-delivery", "", "how the server gets its passwords: file (default) or command_line (unsafe on a shared box)")
 	fs.BoolVar(&req.Official, "official", false, "make a Steam game server account for it, whose login token it logs on with (needs esm steam-api-key set and steam_app_id)")
+	weave := fs.Bool("weave-data", false, "Weave Data on (needs --cluster)")
+	share := fs.Bool("share-tribes", false, "shared tribes on (with --weave-data, needs --confirm-share-tribes)")
+	fs.BoolVar(&req.ConfirmShareTribes, "confirm-share-tribes", false, "confirm that shared tribes may wipe every tribe of the server")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -295,6 +298,12 @@ func (e *env) create(args []string) error {
 	req.Cluster = str("cluster", cluster)
 	req.BindIP = str("bind", bind)
 	req.SecretDelivery = str("secret-delivery", delivery)
+	if given["weave-data"] {
+		req.WeaveData = weave
+	}
+	if given["share-tribes"] {
+		req.ShareTribes = share
+	}
 	if given["max-players"] {
 		req.MaxPlayers = &maxPly
 	}
@@ -322,11 +331,17 @@ func (e *env) create(args []string) error {
 	}
 	var out api.InstanceChange
 	if err := c.do(e.ctx, "POST", "/api/v1/instances", req, &out); err != nil {
-		return err
+		return withConfirmHint(err)
 	}
 	line := fmt.Sprintf("created %s: build %s (%s), game port %d, query port %d", out.Name, out.Build, out.Channel, out.Ports.Game, out.Ports.Query)
 	if out.SteamAccount != nil {
 		line += ", Steam game server account " + out.SteamAccount.SteamID
+	}
+	if out.WeaveData {
+		line += ", Weave Data on"
+		if out.ShareTribes {
+			line += " with shared tribes"
+		}
 	}
 	return e.result(out, warn(line, out.Warnings, out.UnsafeStoredSettings))
 }

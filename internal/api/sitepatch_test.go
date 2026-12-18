@@ -23,7 +23,8 @@ import (
 var (
 	siteMayChange = []string{"display_name", "max_players", "listed", "rules", "auto_update", "update_max_wait", "autostart",
 		"restart_on_crash", "schedule", "backup", "map", "world", "cluster", "channel"}
-	siteMayNotChange = []string{"ports", "bind_ip", "limits", "extra_args", "secret_delivery", "build"}
+	siteMayNotChange = []string{"ports", "bind_ip", "limits", "extra_args", "secret_delivery", "build",
+		"weave_data", "share_tribes", "confirm_share_tribes"}
 )
 
 // jsonFields lists the JSON names of the fields of a struct, those of an
@@ -228,7 +229,14 @@ func TestLimitPatchedLooksAtTheRequestThatIsApplied(t *testing.T) {
 				continue
 			}
 			if n, _, _ := strings.Cut(f.Tag.Get("json"), ","); n == name {
-				v.Field(i).Set(reflect.New(f.Type.Elem()))
+				switch f.Type.Kind() {
+				case reflect.Pointer:
+					v.Field(i).Set(reflect.New(f.Type.Elem()))
+				case reflect.Bool: // confirm_share_tribes
+					v.Field(i).SetBool(true)
+				default:
+					t.Fatalf("%s: a field of kind %s", name, f.Type.Kind())
+				}
 				return true
 			}
 		}
